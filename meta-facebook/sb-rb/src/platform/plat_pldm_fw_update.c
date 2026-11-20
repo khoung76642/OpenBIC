@@ -533,18 +533,9 @@ static bool get_bic_fw_version(void *info_p, uint8_t *buf, uint8_t *len)
 	CHECK_NULL_ARG_WITH_RETURN(len, false);
 
 	bool ret = false;
-	uint8_t *buf_p = buf;
-	*len = 0;
 
-	uint32_t bic_version =
-		(BIC_FW_YEAR_MSB << 24) | (BIC_FW_YEAR_LSB << 16) | (BIC_FW_WEEK << 8) | BIC_FW_VER;
-
-	int str_len =
-		snprintf((char *)buf_p, 11, "%02X%02X.%02X.%02X", (bic_version >> 24) & 0xFF,
-			 (bic_version >> 16) & 0xFF, (bic_version >> 8) & 0xFF, bic_version & 0xFF);
-
-	buf_p += str_len;
-	*len += str_len;
+	*len = snprintf((char *)buf, 12, "%02x%02x.%02x.%02x", BIC_FW_YEAR_MSB, BIC_FW_YEAR_LSB,
+			BIC_FW_WEEK, BIC_FW_VER);
 
 	ret = true;
 	return ret;
@@ -653,12 +644,18 @@ static bool get_boot0_medha1_fw_version(void *info_p, uint8_t *buf, uint8_t *len
 //clang-format off
 #define VR_COMPONENT_DEF(comp_id)                                                                  \
 	{                                                                                          \
-		.enable = true, .comp_classification = COMP_CLASS_TYPE_DOWNSTREAM,                 \
-		.comp_identifier = comp_id, .comp_classification_index = 0x00,                     \
-		.pre_update_func = pldm_pre_vr_update, .update_func = plat_pldm_vr_update,         \
-		.pos_update_func = pldm_post_vr_update, .inf = COMP_UPDATE_VIA_I2C,                \
-		.activate_method = COMP_ACT_AC_PWR_CYCLE, .self_act_func = NULL,                   \
-		.get_fw_version_fn = get_vr_fw_version, .self_apply_work_func = NULL,              \
+		.enable = true,                                                                    \
+		.comp_classification = COMP_CLASS_TYPE_DOWNSTREAM,                                 \
+		.comp_identifier = comp_id,                                                        \
+		.comp_classification_index = 0x00,                                                 \
+		.pre_update_func = pldm_pre_vr_update,                                             \
+		.update_func = plat_pldm_vr_update,                                                \
+		.pos_update_func = pldm_post_vr_update,                                            \
+		.inf = COMP_UPDATE_VIA_I2C,                                                        \
+		.activate_method = COMP_ACT_AC_PWR_CYCLE,                                          \
+		.self_act_func = NULL,                                                             \
+		.get_fw_version_fn = get_vr_fw_version,                                            \
+		.self_apply_work_func = NULL,                                                      \
 		.comp_version_str = NULL,                                                          \
 	}
 // clang-format on
