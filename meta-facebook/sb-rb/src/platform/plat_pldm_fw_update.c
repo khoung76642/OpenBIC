@@ -36,6 +36,7 @@
 #include "plat_util.h"
 #include "plat_i2c.h"
 #include "shell_iris_power.h"
+#include "plat_version.h"
 
 #define IRIS_BOOT0_IMG_SIZE 0x1FFFFB
 #define PLAT_WAIT_SENSOR_POLLING_END_DELAY_MS 1000
@@ -525,6 +526,36 @@ uint32_t get_fw_version_boot1_from_asic()
 	return version;
 }
 
+static bool get_bic_fw_version(void *info_p, uint8_t *buf, uint8_t *len)
+{
+	CHECK_NULL_ARG_WITH_RETURN(info_p, false);
+	CHECK_NULL_ARG_WITH_RETURN(buf, false);
+	CHECK_NULL_ARG_WITH_RETURN(len, false);
+
+	bool ret = false;
+	const char *remain_str_p = "MMC: ";
+	uint8_t *buf_p = buf;
+	*len = 0;
+
+	memcpy(buf_p, remain_str_p, strlen(remain_str_p));
+	buf_p += strlen(remain_str_p);
+	*len += strlen(remain_str_p);
+
+	uint8_t bic_version[4] = {
+		BIC_FW_YEAR_MSB,
+		BIC_FW_YEAR_LSB,
+		BIC_FW_WEEK,
+		BIC_FW_VER,
+	};
+
+	int bic_version_hex_len = bin2hex(bic_version, sizeof(bic_version), buf_p, 8);
+	buf_p += bic_version_hex_len;
+	*len += bic_version_hex_len;
+
+	ret = true;
+	return ret;
+}
+
 static bool get_boot0_hamsa_fw_version(void *info_p, uint8_t *buf, uint8_t *len)
 {
 	CHECK_NULL_ARG_WITH_RETURN(info_p, false);
@@ -651,7 +682,7 @@ pldm_fw_update_info_t PLDMUPDATE_FW_CONFIG_TABLE[] = {
 		.inf = COMP_UPDATE_VIA_SPI,
 		.activate_method = COMP_ACT_SELF,
 		.self_act_func = pldm_bic_activate,
-		.get_fw_version_fn = NULL,
+		.get_fw_version_fn = get_bic_fw_version,
 		.self_apply_work_func = NULL,
 		.comp_version_str = NULL,
 	},
