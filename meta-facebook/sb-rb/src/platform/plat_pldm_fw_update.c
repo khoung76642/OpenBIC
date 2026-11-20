@@ -533,24 +533,18 @@ static bool get_bic_fw_version(void *info_p, uint8_t *buf, uint8_t *len)
 	CHECK_NULL_ARG_WITH_RETURN(len, false);
 
 	bool ret = false;
-	const char *remain_str_p = "MMC: ";
 	uint8_t *buf_p = buf;
 	*len = 0;
 
-	memcpy(buf_p, remain_str_p, strlen(remain_str_p));
-	buf_p += strlen(remain_str_p);
-	*len += strlen(remain_str_p);
+	uint32_t bic_version =
+		(BIC_FW_YEAR_MSB << 24) | (BIC_FW_YEAR_LSB << 16) | (BIC_FW_WEEK << 8) | BIC_FW_VER;
 
-	uint8_t bic_version[4] = {
-		BIC_FW_YEAR_MSB,
-		BIC_FW_YEAR_LSB,
-		BIC_FW_WEEK,
-		BIC_FW_VER,
-	};
+	int str_len =
+		snprintf((char *)buf_p, 11, "%02X%02X.%02X.%02X", (bic_version >> 24) & 0xFF,
+			 (bic_version >> 16) & 0xFF, (bic_version >> 8) & 0xFF, bic_version & 0xFF);
 
-	int bic_version_hex_len = bin2hex(bic_version, sizeof(bic_version), buf_p, 8);
-	buf_p += bic_version_hex_len;
-	*len += bic_version_hex_len;
+	buf_p += str_len;
+	*len += str_len;
 
 	ret = true;
 	return ret;
