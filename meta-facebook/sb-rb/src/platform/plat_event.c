@@ -27,6 +27,7 @@
 #include "pldm_oem.h"
 #include "plat_led.h"
 #include "plat_i2c.h"
+#include "plat_vr_test_mode.h"
 
 LOG_MODULE_REGISTER(plat_event);
 
@@ -290,6 +291,46 @@ void process_mtia_vr_power_fault_sel(cpld_info *cpld_info, uint8_t *current_cpld
 					LOG_INF("Send event: 0x%x 0x%x 0x%x",
 						sel_msg[k].event_data_1, sel_msg[k].event_data_2,
 						sel_msg[k].event_data_3);
+				}
+			}
+			uint8_t *rail_name = NULL;
+			if (!vr_rail_name_get((uint8_t)vr->rail_id, &rail_name)) {
+				LOG_ERR("Can't find vr_rail_name by rail index: %d", vr->rail_id);
+			}
+			vr_blackbox_data_t vr_blackbox_data;
+			if (!plat_get_vr_blackbox(vr->rail_id, &vr_blackbox_data)) {
+				LOG_ERR("Get VR[0x%02x] BlackBox fail", vr->rail_id);
+			} else {
+				LOG_INF("VR BLACK BOX Data: [0x%02X]%-50s", vr->rail_id, rail_name);
+				for (int l = 0; l < VR_BLACKBOX_WORDS; l += 4) {
+					int remain = VR_BLACKBOX_WORDS - l;
+
+					switch (remain) {
+					case 1:
+						LOG_INF("[%02d] %08X", l, vr_blackbox_data.data[l]);
+						break;
+
+					case 2:
+						LOG_INF("[%02d] %08X %08X", l,
+							vr_blackbox_data.data[l],
+							vr_blackbox_data.data[l + 1]);
+						break;
+
+					case 3:
+						LOG_INF("[%02d] %08X %08X %08X", l,
+							vr_blackbox_data.data[l],
+							vr_blackbox_data.data[l + 1],
+							vr_blackbox_data.data[l + 2]);
+						break;
+
+					default:
+						LOG_INF("[%02d] %08X %08X %08X %08X", l,
+							vr_blackbox_data.data[l],
+							vr_blackbox_data.data[l + 1],
+							vr_blackbox_data.data[l + 2],
+							vr_blackbox_data.data[l + 3]);
+						break;
+					}
 				}
 			}
 		}
