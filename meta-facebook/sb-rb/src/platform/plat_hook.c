@@ -125,10 +125,20 @@ bool post_max_sensor_read(sensor_cfg *cfg, void *args, int *const reading)
 {
 	CHECK_NULL_ARG_WITH_RETURN(cfg, false);
 	ARG_UNUSED(args);
+	static bool vi_limit_first_read_done[6];
 
 	if (get_vr_module() == VR_MODULE_MPS) {
 		cfg->cache_status = PLDM_SENSOR_UNAVAILABLE;
 		return false;
+	}
+
+	if (cfg->num >= SENSOR_NUM_ASIC_P0V85_MEDHA0_VMAX_VOLT_V &&
+	    cfg->num <= SENSOR_NUM_ASIC_P0V85_MEDHA1_IMAX_CURR_A) {
+		uint8_t vi_limit_idx = cfg->num - SENSOR_NUM_ASIC_P0V85_MEDHA0_VMAX_VOLT_V;
+		if (!vi_limit_first_read_done[vi_limit_idx]) {
+			vi_limit_first_read_done[vi_limit_idx] = true;
+			return true;
+		}
 	}
 
 	uint16_t val = 0;

@@ -20,6 +20,8 @@
 #include "plat_hook.h"
 #include "plat_cpld.h"
 #include "plat_vr_test_mode.h"
+#include "pldm_sensor.h"
+#include "pldm_monitor.h"
 
 void cmd_max_sensor_get(const struct shell *shell, size_t argc, char **argv)
 {
@@ -34,24 +36,22 @@ void cmd_max_sensor_get(const struct shell *shell, size_t argc, char **argv)
 	}
 
 	for (int i = 0; i < vr_vi_limit_rail_table_size; i++) {
-		uint16_t val;
+		int reading = 0;
+		uint8_t sensor_state = PLDM_SENSOR_STATUSUNKOWN;
 
-		if (!plat_get_vi_limit_value(i, &val)) {
-			shell_error(shell, "Failed to dma read %s, reg: 0x%04x",
-				    vr_vi_limit_rail_table[i].sensor_name,
-				    vr_vi_limit_rail_table[i].dma_reg);
-			return;
-		}
+		pldm_sensor_get_reading_from_cache(SENSOR_NUM_ASIC_P0V85_MEDHA0_VMAX_VOLT_V + i,
+						   &reading, &sensor_state);
 
 		switch (vr_vi_limit_rail_table[i].dma_reg) {
 		case DMA_VOUT_MAX:
 		case DMA_VOUT_MIN:
-			shell_print(shell, "%s: %dmV", vr_vi_limit_rail_table[i].sensor_name, val);
+			shell_print(shell, "%s: %dmV", vr_vi_limit_rail_table[i].sensor_name,
+				    reading);
 			break;
 
 		case DMA_IOUT_MAX:
 			shell_print(shell, "%s: %d.%03dA", vr_vi_limit_rail_table[i].sensor_name,
-				    (val * 100) / 1000, (val * 100) % 1000);
+				    reading / 1000, reading % 1000);
 			break;
 
 		default:

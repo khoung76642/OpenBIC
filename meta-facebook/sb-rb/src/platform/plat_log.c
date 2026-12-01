@@ -35,6 +35,7 @@
 #include "shell_plat_power_sequence.h"
 #include "pmbus.h"
 #include "plat_util.h"
+#include "plat_vr_test_mode.h"
 
 LOG_MODULE_REGISTER(plat_log);
 
@@ -921,6 +922,29 @@ bool get_error_data(uint16_t error_code, uint8_t *data)
 			LOG_ERR("Failed to retrieve VR fault data for sensor_num: 0x%x",
 				sensor_num);
 			return false;
+		}
+		uint8_t vi_limit_idx = 0;
+		if (sensor_num == SENSOR_NUM_ASIC_P0V85_MEDHA0_VDD_TEMP_C) {
+			vi_limit_idx = 0;
+		} else if (sensor_num == SENSOR_NUM_ASIC_P0V85_MEDHA1_VDD_TEMP_C) {
+			vi_limit_idx = 3;
+		} else {
+			return true;
+		}
+
+		for (uint8_t i = 0; i < 3; i++) {
+			uint16_t vi_limit_value = 0;
+			if (!plat_get_vi_limit_value(vi_limit_idx + i, &vi_limit_value)) {
+				LOG_ERR("Failed to read VI limit value %u for sensor_num: 0x%x", i,
+					sensor_num);
+				return false;
+			}
+			if (vi_limit_value > 0xFFFE) {
+				vi_limit_value = 0;
+				LOG_ERR("vi_limit_value > 0xFFFE, so set 0");
+			}
+			data[8 + i * 2] = vi_limit_value & 0xFF;
+			data[9 + i * 2] = (vi_limit_value >> 8) & 0xFF;
 		}
 	}
 

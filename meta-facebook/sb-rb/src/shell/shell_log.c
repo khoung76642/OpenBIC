@@ -508,7 +508,7 @@ void cmd_log_dump(const struct shell *shell, size_t argc, char **argv)
 			} else {
 				shell_print(shell, "\t%s", reg_name);
 				shell_print(shell, "\t\t%s", bit_name);
-				shell_print(shell, "\t\t  status word(0x79):");
+				shell_print(shell, "\t\t  1status word(0x79):");
 				shell_print(shell, "\t\t    low  byte: 0x%02x", log.error_data[0]);
 				shell_print(shell, "\t\t    high byte: 0x%02x", log.error_data[1]);
 				shell_print(shell, "\t\t  status vout(0x7A):");
@@ -528,21 +528,40 @@ void cmd_log_dump(const struct shell *shell, size_t argc, char **argv)
 				} else {
 					shell_print(shell, "\t\t    byte: 0x%02x",
 						    log.error_data[7]);
+					if (log.err_code == 0x860E || log.err_code == 0x870E) {
+						uint16_t vmax = ((uint16_t)log.error_data[9] << 8) |
+							log.error_data[8];
+						uint16_t vmin = ((uint16_t)log.error_data[11] << 8) |
+							log.error_data[10];
+						uint16_t imax = ((uint16_t)log.error_data[13] << 8) |
+							log.error_data[12];
+						shell_print(shell, "\t\t  Vmax: %dmV", vmax);
+						shell_print(shell, "\t\t  Vmin: %dmV", vmin);
+						shell_print(shell, "\t\t  Imax: %d.%03dA", (imax * 100) / 1000,
+							    (imax * 100) % 1000);
+					}
 				}
-				err_data_len = 8;
 			}
 			break;
 		case POWER_ON_SEQUENCE_TRIGGER_CAUSE:
 			shell_print(shell, "\tPOWER_ON_SEQUENCE_FAILURE");
 			err_data_len = 1;
-			uint8_t *name = NULL;
-			uint8_t sensor_num = get_pwrgd_sequence_fail_sensor_num(log.error_data[0]);
-			plat_get_power_seq_pwrgd_event_fail_name(log.error_data[0], &name);
-			shell_print(shell, "RAIL: %s", name);
-			if (sensor_num != NO_SENSOR_NUM) {
-				shell_print(shell, "read vr sensor status word(0x79):");
-				shell_print(shell, "\tlow  byte: 0x%02x", log.error_data[7]);
-				shell_print(shell, "\thigh byte: 0x%02x", log.error_data[8]);
+			if (log.error_data[0] != 0xFF) {
+				uint8_t *name = NULL;
+				uint8_t sensor_num = get_pwrgd_sequence_fail_sensor_num();
+				plat_get_power_seq_pwrgd_event_fail_name(log.error_data[0], &name);
+				if (name != NULL) {
+					shell_print(shell, "RAIL: %s", name);
+				}
+				if (sensor_num != NO_SENSOR_NUM) {
+					shell_print(shell, "read vr sensor status word(0x79):");
+					shell_print(shell, "\tlow  byte: 0x%02x",
+						    log.error_data[7]);
+					shell_print(shell, "\thigh byte: 0x%02x",
+						    log.error_data[8]);
+				}
+			} else {
+				shell_print(shell, "RAIL: unavailable (invalid failure index)");
 			}
 			shell_print(
 				shell,
