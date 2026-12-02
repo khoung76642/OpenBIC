@@ -41,6 +41,7 @@ static bool plat_sensor_ubc_polling_enable_flag = true;
 static bool plat_sensor_temp_polling_enable_flag = true;
 static bool plat_sensor_vr_polling_enable_flag = true;
 static uint8_t plat_sensor_one_step_power_enable_flag = 0;
+static bool max_sensor_polling_status_flag = true;
 
 uint8_t pwr_capping_pollng_rate_type = 7;
 
@@ -12717,6 +12718,11 @@ void set_plat_sensor_one_step_enable_flag(uint8_t value)
 	plat_sensor_one_step_power_enable_flag = value;
 }
 
+void set_max_sensor_polling_status_flag(bool value)
+{
+	max_sensor_polling_status_flag = value;
+}
+
 bool get_plat_sensor_polling_enable_flag()
 {
 	return plat_sensor_polling_enable_flag;
@@ -12740,6 +12746,11 @@ bool get_plat_sensor_vr_polling_enable_flag()
 uint8_t get_plat_sensor_one_step_enable_flag()
 {
 	return plat_sensor_one_step_power_enable_flag;
+}
+
+bool get_max_sensor_polling_status_flag()
+{
+	return max_sensor_polling_status_flag;
 }
 
 bool is_ubc_access(uint8_t sensor_num)

@@ -22,6 +22,7 @@
 #include "plat_vr_test_mode.h"
 #include "pldm_sensor.h"
 #include "pldm_monitor.h"
+#include "plat_pldm_sensor.h"
 
 void cmd_max_sensor_get(const struct shell *shell, size_t argc, char **argv)
 {
@@ -60,8 +61,39 @@ void cmd_max_sensor_get(const struct shell *shell, size_t argc, char **argv)
 	}
 }
 
+void cmd_max_sensor_polling_status_set(const struct shell *shell, size_t argc, char **argv)
+{
+	if (argc != 2) {
+		shell_warn(shell, "Help: max_sensor polling set <value>");
+		return;
+	}
+	uint8_t flag = strtoul(argv[1], NULL, 10);
+	if (flag != 0 && flag != 1) {
+		shell_warn(shell, "Help: max_sensor polling set value should only accept 0 or 1");
+		return;
+	}
+
+	set_max_sensor_polling_status_flag(flag);
+
+	shell_print(shell, "set max_sensor polling status: %s", flag ? "enable" : "disable");
+}
+
+void cmd_max_sensor_polling_status_get(const struct shell *shell, size_t argc, char **argv)
+{
+	shell_print(shell, "max_sensor polling status: %s", get_max_sensor_polling_status_flag() ? "enable" : "disable");
+}
+
+SHELL_STATIC_SUBCMD_SET_CREATE(cmd_max_sensor_polling_cmds,
+			       SHELL_CMD(get, NULL, "get max_sensor polling status",
+					 cmd_max_sensor_polling_status_get),
+			       SHELL_CMD(set, NULL, "set max_sensor polling status 0 or 1",
+					 cmd_max_sensor_polling_status_set),
+			       SHELL_SUBCMD_SET_END);
+
 SHELL_STATIC_SUBCMD_SET_CREATE(sub_max_sensor_cmds,
 			       SHELL_CMD(get, NULL, "max_sensor get command", cmd_max_sensor_get),
+			       SHELL_CMD(polling, &cmd_max_sensor_polling_cmds,
+					 "max_sensor polling command", NULL),
 			       SHELL_SUBCMD_SET_END);
 
 /* Root of command test */

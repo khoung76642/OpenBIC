@@ -132,6 +132,11 @@ bool post_max_sensor_read(sensor_cfg *cfg, void *args, int *const reading)
 		return false;
 	}
 
+	if (!get_max_sensor_polling_status_flag()) {
+		cfg->cache_status = PLDM_SENSOR_DISABLED;
+		return false;
+	}
+
 	if (cfg->num >= SENSOR_NUM_ASIC_P0V85_MEDHA0_VMAX_VOLT_V &&
 	    cfg->num <= SENSOR_NUM_ASIC_P0V85_MEDHA1_IMAX_CURR_A) {
 		uint8_t vi_limit_idx = cfg->num - SENSOR_NUM_ASIC_P0V85_MEDHA0_VMAX_VOLT_V;
