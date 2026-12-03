@@ -24,6 +24,7 @@
 #include "shell_plat_power_sequence.h"
 #include "plat_hook.h"
 #include "plat_class.h"
+#include "plat_vr_test_mode.h"
 
 typedef struct {
 	uint8_t cpld_offset;
@@ -174,6 +175,67 @@ const char *get_cpld_reg_name(uint8_t cpld_offset)
 		}
 	}
 	return "NA";
+}
+
+static void shell_print_vr_blackbox_data(const struct shell *shell, uint32_t address)
+{
+	if (address == 0xFFFFFFFF) {
+		shell_print(shell, "VR blackbox data is unavailable");
+		return;
+	}
+
+	uint8_t raw_data[VR_BLACKBOX_WORDS * sizeof(uint32_t)];
+	if (!plat_read_vr_blackbox_from_eeprom(address, raw_data)) {
+		shell_error(shell, "Failed to read VR blackbox data at EEPROM 0x%08x", address);
+		return;
+	}
+
+	for (int i = 0; i < VR_BLACKBOX_WORDS; i += 8) {
+		int remain = VR_BLACKBOX_WORDS - i;
+		uint32_t words[8] = { 0 };
+		int count = remain < 8 ? remain : 8;
+		for (int j = 0; j < count; j++) {
+			int offset = (i + j) * sizeof(uint32_t);
+			words[j] = (uint32_t)raw_data[offset] |
+				   ((uint32_t)raw_data[offset + 1] << 8) |
+				   ((uint32_t)raw_data[offset + 2] << 16) |
+				   ((uint32_t)raw_data[offset + 3] << 24);
+		}
+
+		switch (count) {
+		case 1:
+			shell_print(shell, "[%02d] %08X", i, words[0]);
+			break;
+		case 2:
+			shell_print(shell, "[%02d] %08X %08X", i, words[0], words[1]);
+			break;
+		case 3:
+			shell_print(shell, "[%02d] %08X %08X %08X", i, words[0], words[1],
+				    words[2]);
+			break;
+		case 4:
+			shell_print(shell, "[%02d] %08X %08X %08X %08X", i, words[0], words[1],
+				    words[2], words[3]);
+			break;
+		case 5:
+			shell_print(shell, "[%02d] %08X %08X %08X %08X %08X", i, words[0], words[1],
+				    words[2], words[3], words[4]);
+			break;
+		case 6:
+			shell_print(shell, "[%02d] %08X %08X %08X %08X %08X %08X", i, words[0],
+				    words[1], words[2], words[3], words[4], words[5]);
+			break;
+		case 7:
+			shell_print(shell, "[%02d] %08X %08X %08X %08X %08X %08X %08X", i, words[0],
+				    words[1], words[2], words[3], words[4], words[5], words[6]);
+			break;
+		default:
+			shell_print(shell, "[%02d] %08X %08X %08X %08X %08X %08X %08X %08X", i,
+				    words[0], words[1], words[2], words[3], words[4], words[5],
+				    words[6], words[7]);
+			break;
+		}
+	}
 }
 
 const char *get_cpld_bit_name(uint8_t cpld_offset, uint8_t bit_pos)
@@ -528,17 +590,33 @@ void cmd_log_dump(const struct shell *shell, size_t argc, char **argv)
 				} else {
 					shell_print(shell, "\t\t    byte: 0x%02x",
 						    log.error_data[7]);
+				}
+				if (get_vr_module() == VR_MODULE_RNS) {
 					if (log.err_code == 0x860E || log.err_code == 0x870E) {
 						uint16_t vmax = ((uint16_t)log.error_data[9] << 8) |
-							log.error_data[8];
-						uint16_t vmin = ((uint16_t)log.error_data[11] << 8) |
+								log.error_data[8];
+						uint16_t vmin =
+							((uint16_t)log.error_data[11] << 8) |
 							log.error_data[10];
-						uint16_t imax = ((uint16_t)log.error_data[13] << 8) |
+						uint16_t imax =
+							((uint16_t)log.error_data[13] << 8) |
 							log.error_data[12];
 						shell_print(shell, "\t\t  Vmax: %dmV", vmax);
 						shell_print(shell, "\t\t  Vmin: %dmV", vmin);
-						shell_print(shell, "\t\t  Imax: %d.%03dA", (imax * 100) / 1000,
+						shell_print(shell, "\t\t  Imax: %d.%03dA",
+							    (imax * 100) / 1000,
 							    (imax * 100) % 1000);
+						uint32_t blackbox_address =
+							(uint32_t)log.error_data[16] |
+							((uint32_t)log.error_data[17] << 8) |
+							((uint32_t)log.error_data[18] << 16) |
+							((uint32_t)log.error_data[19] << 24);
+						shell_print(shell,
+							    "VR blackbox EEPROM address: 0x%08x",
+							    blackbox_address);
+						shell_print_vr_blackbox_data(shell,
+									     blackbox_address);
+						err_data_len = 20;
 					}
 				}
 			}
@@ -674,7 +752,11 @@ void cmd_log_clear(const struct shell *shell, size_t argc, char **argv)
 	k_msleep(1000);
 
 	plat_clear_log();
-	shell_print(shell, "plat_clear_log finished!");
+	if (get_vr_module() == VR_MODULE_RNS) {
+		shell_print(shell, "plat_clear_log and VR blackbox clear finished!");
+	} else {
+		shell_print(shell, "plat_clear_log finished!");
+	}
 
 	return;
 }

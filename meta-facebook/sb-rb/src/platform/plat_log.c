@@ -18,6 +18,7 @@
 #include <stdlib.h>
 #include <logging/log.h>
 #include <libutil.h>
+#include "plat_def.h"
 #include "plat_sensor_table.h"
 #include "fru.h"
 #include "plat_fru.h"
@@ -43,6 +44,10 @@ LOG_MODULE_REGISTER(plat_log);
 #define LOG_MAX_NUM 50 // total log amount: 50-1
 #define FRU_LOG_START 0x0000 // log offset: 0KB
 #define EEPROM_MAX_WRITE_TIME 5 // the BR24G512 eeprom max write time is 3.5 ms
+#define VR_BLACKBOX_EEPROM_META_ADDR 0xA000
+#define VR_BLACKBOX_EEPROM_DATA_ADDR 0xA010
+#define VR_BLACKBOX_EEPROM_CHUNK_SIZE EEPROM_WRITE_SIZE
+#define VR_BLACKBOX_EEPROM_META_MAGIC 0x56524242
 #define CPLD_VR_VENDOR_TYPE_REG 0x1C
 #define ERROR_CODE_TYPE_SHIFT 13
 #define SENSOR_NUMBER_DONT_CARE 0xFF
@@ -54,6 +59,128 @@ static uint16_t next_log_position = 0; // Next position to write in the eeprom, 
 static uint16_t next_index = 0; // Next global index to use for logs, 1-based, defaut 0
 static uint8_t log_num; // Number of logs in EEPROM
 static uint8_t clk_312_5_reinit_event_data[7] = { 0 };
+static uint8_t next_vr_blackbox_slot;
+static bool vr_blackbox_slot_initialized;
+static uint32_t last_vr_blackbox_address[VR_RAIL_E_MAX];
+static bool last_vr_blackbox_address_valid[VR_RAIL_E_MAX];
+
+typedef struct __attribute__((packed)) {
+	uint32_t magic;
+	uint8_t next_slot;
+	uint8_t reserved[3];
+} vr_blackbox_eeprom_meta;
+
+static bool vr_blackbox_eeprom_write(uint32_t offset, const uint8_t *data, uint16_t data_len)
+{
+	for (uint16_t written = 0; written < data_len;) {
+		uint16_t page_remaining = VR_BLACKBOX_EEPROM_CHUNK_SIZE -
+					  ((offset + written) % VR_BLACKBOX_EEPROM_CHUNK_SIZE);
+		uint16_t chunk_len = data_len - written;
+		if (chunk_len > page_remaining)
+			chunk_len = page_remaining;
+		if (!plat_eeprom_write(offset + written, (uint8_t *)&data[written], chunk_len))
+			return false;
+		written += chunk_len;
+	}
+
+	return true;
+}
+
+static bool vr_blackbox_eeprom_read(uint32_t offset, uint8_t *data, uint16_t data_len)
+{
+	for (uint16_t read_len = 0; read_len < data_len;) {
+		uint16_t chunk_len = data_len - read_len;
+		if (chunk_len > VR_BLACKBOX_EEPROM_CHUNK_SIZE)
+			chunk_len = VR_BLACKBOX_EEPROM_CHUNK_SIZE;
+		if (!plat_eeprom_read(offset + read_len, &data[read_len], chunk_len))
+			return false;
+		read_len += chunk_len;
+	}
+
+	return true;
+}
+
+static bool vr_blackbox_eeprom_load_next_slot(void)
+{
+	vr_blackbox_eeprom_meta meta;
+	if (!plat_eeprom_read(VR_BLACKBOX_EEPROM_META_ADDR, (uint8_t *)&meta, sizeof(meta)))
+		return false;
+
+	if (meta.magic == VR_BLACKBOX_EEPROM_META_MAGIC && meta.next_slot < LOG_MAX_NUM)
+		next_vr_blackbox_slot = meta.next_slot;
+	else
+		next_vr_blackbox_slot = 0;
+
+	vr_blackbox_slot_initialized = true;
+	return true;
+}
+
+bool plat_save_vr_blackbox(uint8_t rail, const uint8_t *data)
+{
+	CHECK_NULL_ARG_WITH_RETURN(data, false);
+	if (get_vr_module() != VR_MODULE_RNS ||
+	    (rail != VR_RAIL_E_ASIC_P0V85_MEDHA0_VDD &&
+	     rail != VR_RAIL_E_ASIC_P0V85_MEDHA1_VDD)) {
+		LOG_ERR("VR blackbox save requires RNS and Medha0/Medha1 VDD rail (rail 0x%x)",
+			rail);
+		return false;
+	}
+
+	if (!vr_blackbox_slot_initialized && !vr_blackbox_eeprom_load_next_slot()) {
+		LOG_ERR("Failed to read VR blackbox EEPROM metadata");
+		return false;
+	}
+
+	uint8_t slot = next_vr_blackbox_slot;
+	uint32_t address = VR_BLACKBOX_EEPROM_DATA_ADDR + slot * sizeof(vr_blackbox_data_t);
+	if (!vr_blackbox_eeprom_write(address, data, sizeof(vr_blackbox_data_t))) {
+		LOG_ERR("Failed to save VR blackbox rail 0x%x at EEPROM 0x%x", rail, address);
+		return false;
+	}
+	last_vr_blackbox_address[rail] = address;
+	last_vr_blackbox_address_valid[rail] = true;
+	LOG_INF("Saved VR blackbox rail 0x%x at EEPROM 0x%04x (slot %u)", rail, address, slot);
+
+	next_vr_blackbox_slot = (slot + 1) % LOG_MAX_NUM;
+	vr_blackbox_eeprom_meta meta = {
+		.magic = VR_BLACKBOX_EEPROM_META_MAGIC,
+		.next_slot = next_vr_blackbox_slot,
+	};
+	if (!plat_eeprom_write(VR_BLACKBOX_EEPROM_META_ADDR, (uint8_t *)&meta, sizeof(meta))) {
+		LOG_ERR("Failed to update VR blackbox EEPROM metadata");
+		return false;
+	}
+
+	return true;
+}
+
+bool plat_get_last_vr_blackbox_address(uint8_t rail, uint32_t *address)
+{
+	CHECK_NULL_ARG_WITH_RETURN(address, false);
+	if (get_vr_module() != VR_MODULE_RNS || rail >= VR_RAIL_E_MAX ||
+	    !last_vr_blackbox_address_valid[rail])
+		return false;
+
+	*address = last_vr_blackbox_address[rail];
+	return true;
+}
+
+bool plat_read_vr_blackbox_from_eeprom(uint32_t address, uint8_t *data)
+{
+	CHECK_NULL_ARG_WITH_RETURN(data, false);
+	if (get_vr_module() != VR_MODULE_RNS)
+		return false;
+
+	uint32_t data_size = LOG_MAX_NUM * sizeof(vr_blackbox_data_t);
+	if (address < VR_BLACKBOX_EEPROM_DATA_ADDR ||
+	    address >= VR_BLACKBOX_EEPROM_DATA_ADDR + data_size ||
+	    (address - VR_BLACKBOX_EEPROM_DATA_ADDR) % sizeof(vr_blackbox_data_t) != 0) {
+		LOG_ERR("Invalid VR blackbox EEPROM address 0x%x", address);
+		return false;
+	}
+
+	return vr_blackbox_eeprom_read(address, data, sizeof(vr_blackbox_data_t));
+}
 
 static bool get_vr_ot_warning_sensor_num_by_index(uint8_t rail_index, uint8_t *sensor_num)
 {
@@ -280,6 +407,37 @@ void plat_clear_log()
 		}
 		k_msleep(EEPROM_MAX_WRITE_TIME);
 	}
+
+	if (get_vr_module() == VR_MODULE_RNS) {
+		uint8_t blackbox_clear_buf[VR_BLACKBOX_EEPROM_CHUNK_SIZE];
+		memset(blackbox_clear_buf, 0xFF, sizeof(blackbox_clear_buf));
+		uint32_t blackbox_data_size = LOG_MAX_NUM * sizeof(vr_blackbox_data_t);
+		for (uint32_t cleared = 0; cleared < blackbox_data_size;) {
+			uint16_t chunk_len = blackbox_data_size - cleared;
+			if (chunk_len > sizeof(blackbox_clear_buf))
+				chunk_len = sizeof(blackbox_clear_buf);
+			uint32_t address = VR_BLACKBOX_EEPROM_DATA_ADDR + cleared;
+			if (!vr_blackbox_eeprom_write(address, blackbox_clear_buf, chunk_len)) {
+				LOG_ERR("Clear VR blackbox EEPROM failed at address 0x%x", address);
+			}
+			cleared += chunk_len;
+		}
+
+		vr_blackbox_eeprom_meta blackbox_meta = {
+			.magic = VR_BLACKBOX_EEPROM_META_MAGIC,
+			.next_slot = 0,
+		};
+		if (!plat_eeprom_write(VR_BLACKBOX_EEPROM_META_ADDR, (uint8_t *)&blackbox_meta,
+				       sizeof(blackbox_meta))) {
+			LOG_ERR("Clear VR blackbox EEPROM metadata failed");
+		}
+
+		next_vr_blackbox_slot = 0;
+		vr_blackbox_slot_initialized = true;
+		memset(last_vr_blackbox_address, 0, sizeof(last_vr_blackbox_address));
+		memset(last_vr_blackbox_address_valid, 0, sizeof(last_vr_blackbox_address_valid));
+	}
+
 	log_num = 0;
 	next_index = 1;
 	next_log_position = 1;
@@ -924,10 +1082,13 @@ bool get_error_data(uint16_t error_code, uint8_t *data)
 			return false;
 		}
 		uint8_t vi_limit_idx = 0;
+		uint8_t blackbox_rail;
 		if (sensor_num == SENSOR_NUM_ASIC_P0V85_MEDHA0_VDD_TEMP_C) {
 			vi_limit_idx = 0;
+			blackbox_rail = VR_RAIL_E_ASIC_P0V85_MEDHA0_VDD;
 		} else if (sensor_num == SENSOR_NUM_ASIC_P0V85_MEDHA1_VDD_TEMP_C) {
 			vi_limit_idx = 3;
+			blackbox_rail = VR_RAIL_E_ASIC_P0V85_MEDHA1_VDD;
 		} else {
 			return true;
 		}
@@ -946,6 +1107,15 @@ bool get_error_data(uint16_t error_code, uint8_t *data)
 			data[8 + i * 2] = vi_limit_value & 0xFF;
 			data[9 + i * 2] = (vi_limit_value >> 8) & 0xFF;
 		}
+
+		uint32_t blackbox_address = 0xFFFFFFFF;
+		if (!plat_get_last_vr_blackbox_address(blackbox_rail, &blackbox_address)) {
+			LOG_WRN("No saved VR blackbox address for rail 0x%x", blackbox_rail);
+		}
+		data[16] = blackbox_address & 0xFF;
+		data[17] = (blackbox_address >> 8) & 0xFF;
+		data[18] = (blackbox_address >> 16) & 0xFF;
+		data[19] = (blackbox_address >> 24) & 0xFF;
 	}
 
 	return true;
