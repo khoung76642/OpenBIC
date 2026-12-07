@@ -198,13 +198,19 @@ int i2c_master_write(I2C_MSG *msg, uint8_t retry)
 
 	if (msg->tx_len > I2C_BUFF_SIZE) {
 		LOG_ERR("tx_len %d is over limit %d", msg->tx_len, I2C_BUFF_SIZE);
+		LOG_ERR("I2C write msg: bus %d, addr 0x%02x, tx_len %d, rx_len %d, retry %d",
+			msg->bus, msg->target_addr, msg->tx_len, msg->rx_len, retry);
+		LOG_HEXDUMP_ERR(msg->data, sizeof(msg->data), "I2C write msg data");
+
 		return -1;
 	}
 
 	int status;
 	status = k_mutex_lock(&i2c_mutex[msg->bus], K_MSEC(1000));
 	if (status) {
-		LOG_ERR("I2C %d master write get mutex timeout with ret %d", msg->bus, status);
+		LOG_ERR("I2C %d master write get mutex timeout with ret %d: addr=0x%02x tx_len=%d rx_len=%d retry=%d",
+			msg->bus, status, msg->target_addr, msg->tx_len, msg->rx_len, retry);
+		LOG_HEXDUMP_ERR(msg->data, msg->tx_len, "I2C write payload");
 		return ENOLCK;
 	}
 

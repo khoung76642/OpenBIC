@@ -160,6 +160,43 @@ static int i2c_target_read_processed(struct i2c_slave_config *config, uint8_t *v
 	return 0;
 }
 
+static void i2c_target_stop_error_dump(struct i2c_slave_config *config,
+				       struct i2c_target_data *data, const char *reason, int status)
+{
+	uint32_t queue_used = 0;
+	uint32_t queue_free = 0;
+	uint32_t queue_max = 0;
+
+	if (data->target_wr_msgq_id.max_msgs) {
+		queue_used = k_msgq_num_used_get(&data->target_wr_msgq_id);
+		queue_free = k_msgq_num_free_get(&data->target_wr_msgq_id);
+		queue_max = data->target_wr_msgq_id.max_msgs;
+	}
+
+	LOG_ERR("i2c_target_stop error=%s ret=%d config=%p node=%p address=0x%04x flags=0x%02x callbacks=%p",
+		reason, status, (void *)config, (void *)&config->node,
+		(unsigned int)config->address, (unsigned int)config->flags,
+		(void *)config->callbacks);
+
+	LOG_ERR("i2c_target_stop data=%p bus=%u controller=%p req_addr=0x%02x wr_idx=%u rd_idx=%u skip_wr=%u wr_len=%u rd_len=%u wr_reg=0x%02x queue_used=%u queue_free=%u queue_max=%u max_msg_count=%u",
+		(void *)data, (unsigned int)data->i2c_bus, (void *)data->i2c_controller,
+		(unsigned int)data->req_address, (unsigned int)data->wr_buffer_idx,
+		(unsigned int)data->rd_buffer_idx, (unsigned int)data->skip_msg_wr,
+		(unsigned int)data->target_wr_msg.msg_length,
+		(unsigned int)data->target_rd_msg.msg_length, data->target_wr_msg.msg[0],
+		(unsigned int)queue_used, (unsigned int)queue_free, (unsigned int)queue_max,
+		(unsigned int)data->max_msg_count);
+	LOG_ERR("i2c_target_stop target configs primary=%p/0x%04x secondary=%p/0x%04x tertiary=%p/0x%04x",
+		(void *)&data->config, (unsigned int)data->config.address,
+		(void *)&data->config_sec, (unsigned int)data->config_sec.address,
+		(void *)&data->config_thd, (unsigned int)data->config_thd.address);
+
+	if (data->wr_buffer_idx) {
+		LOG_HEXDUMP_ERR(data->target_wr_msg.msg, data->wr_buffer_idx,
+				"i2c_target_stop write payload");
+	}
+}
+
 static int i2c_target_stop(struct i2c_slave_config *config)
 {
 	CHECK_NULL_ARG_WITH_RETURN(config, 1);
@@ -178,18 +215,21 @@ static int i2c_target_stop(struct i2c_slave_config *config)
 		data->target_wr_msg.msg_length = data->wr_buffer_idx;
 
 		/* try to put new node to message queue */
-		uint8_t status =
-			k_msgq_put(&data->target_wr_msgq_id, &data->target_wr_msg, K_NO_WAIT);
+		int status = k_msgq_put(&data->target_wr_msgq_id, &data->target_wr_msg, K_NO_WAIT);
 		if (status) {
-			LOG_ERR("Can't put new node to message queue on bus[%d], cause of %d",
-				data->i2c_bus, status);
+			i2c_target_stop_error_dump(config, data, "write-queue-put", status);
 			goto clean_up;
 		}
 
 		/* if target queue is full, unregister the bus target to prevent next message handle */
 		if (!k_msgq_num_free_get(&data->target_wr_msgq_id)) {
 			LOG_WRN("Target queue is full, unregister bus[%d]", data->i2c_bus);
-			do_i2c_target_unregister(data->i2c_bus);
+			int unregister_status = do_i2c_target_unregister(data->i2c_bus);
+
+			if (unregister_status) {
+				i2c_target_stop_error_dump(config, data, "full-queue-unregister",
+							   unregister_status);
+			}
 		}
 	}
 

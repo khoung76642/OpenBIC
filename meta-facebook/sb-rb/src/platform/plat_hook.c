@@ -90,7 +90,9 @@ bool pre_vr_read(sensor_cfg *cfg, void *args)
 	/* mutex lock */
 	if (pre_proc_args->mutex) {
 		if (k_mutex_lock(pre_proc_args->mutex, K_MSEC(VR_MUTEX_LOCK_TIMEOUT_MS))) {
-			LOG_ERR("0x%02x pre_vr_read, mutex lock fail", cfg->num);
+			LOG_ERR("0x%02x pre_vr_read, mutex lock fail: mutex=%p page=0x%02x bus=%d addr=0x%02x",
+				cfg->num, (void *)pre_proc_args->mutex, pre_proc_args->vr_page,
+				cfg->port, cfg->target_addr);
 			return false;
 		}
 	}
@@ -101,9 +103,12 @@ bool pre_vr_read(sensor_cfg *cfg, void *args)
 	msg.tx_len = 2;
 	msg.data[0] = 0x00;
 	msg.data[1] = pre_proc_args->vr_page;
-	if (i2c_master_write(&msg, retry)) {
+	int ret = i2c_master_write(&msg, retry);
+	if (ret) {
 		k_mutex_unlock(pre_proc_args->mutex);
-		LOG_ERR("0x%02x pre_vr_read, set page fail", cfg->num);
+		LOG_ERR("0x%02x pre_vr_read, set page fail: ret=%d mutex=%p page=0x%02x bus=%d addr=0x%02x",
+			cfg->num, ret, (void *)pre_proc_args->mutex, pre_proc_args->vr_page,
+			msg.bus, msg.target_addr);
 		return false;
 	}
 	return true;
