@@ -14,18 +14,56 @@
  * limitations under the License.
  */
 
+#include <errno.h>
 #include <stdlib.h>
 #include <shell/shell.h>
+#include <zephyr.h>
 
+#include "hal_i2c.h"
 #include "plat_pldm_sensor.h"
 #include "plat_cpld.h"
 #include "plat_class.h"
 
 // test command
-void cmd_test(const struct shell *shell, size_t argc, char **argv)
+int cmd_test(const struct shell *shell, size_t argc, char **argv)
 {
-	// test code
+	char *end;
+	unsigned long delay_ms;
+
+	if (argc != 2 || argv[1][0] < '0' || argv[1][0] > '9') {
+		shell_error(shell, "Usage: test test <delay_ms>");
+		return -EINVAL;
+	}
+
+	errno = 0;
+	delay_ms = strtoul(argv[1], &end, 10);
+	if (errno == ERANGE || *end != '\0' || delay_ms > INT32_MAX) {
+		shell_error(shell, "Invalid delay: use 0 to %d ms", INT32_MAX);
+		return -EINVAL;
+	}
+
 	shell_warn(shell, "Hello!");
+	for (int i = 0; i < 2000; i++) {
+		// i2c write I2C_0 0x20 0x95 0
+		I2C_MSG i2c_msg = { 0 };
+		uint8_t retry = 5;
+		i2c_msg.bus = 0;
+		i2c_msg.target_addr = 0x20;
+		i2c_msg.tx_len = 2;
+		i2c_msg.data[0] = 0x95;
+		i2c_msg.data[1] = 0x00;
+
+		if (i2c_master_write(&i2c_msg, retry)) {
+			shell_error(shell, "I2C write failed at iteration %d", i + 1);
+			return -EIO;
+		}
+
+		if (delay_ms && i < 1999)
+			k_msleep(delay_ms);
+	}
+
+	shell_print(shell, "Completed 2000 I2C writes");
+	return 0;
 }
 
 void cmd_read_raw(const struct shell *shell, size_t argc, char **argv)
@@ -134,7 +172,8 @@ SHELL_STATIC_SUBCMD_SET_CREATE(sub_cpld_cmds, SHELL_CMD(dump, NULL, "cpld dump",
 			       SHELL_CMD(write, NULL, "write cpld register", cmd_cpld_write),
 			       SHELL_SUBCMD_SET_END);
 
-SHELL_STATIC_SUBCMD_SET_CREATE(sub_test_cmds, SHELL_CMD(test, NULL, "test command", cmd_test),
+SHELL_STATIC_SUBCMD_SET_CREATE(sub_test_cmds,
+			       SHELL_CMD(test, NULL, "test <delay_ms>: 2000 I2C writes", cmd_test),
 			       SHELL_CMD(read_raw, NULL, "read raw data test command",
 					 cmd_read_raw),
 			       SHELL_CMD(cpld, &sub_cpld_cmds, "cpld commands", NULL),
