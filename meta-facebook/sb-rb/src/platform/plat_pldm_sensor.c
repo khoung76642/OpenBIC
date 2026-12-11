@@ -41,6 +41,7 @@ static bool plat_sensor_ubc_polling_enable_flag = true;
 static bool plat_sensor_temp_polling_enable_flag = true;
 static bool plat_sensor_vr_polling_enable_flag = true;
 static uint8_t plat_sensor_one_step_power_enable_flag = 0;
+static bool max_sensor_polling_status_flag = true;
 
 uint8_t pwr_capping_pollng_rate_type = 7;
 
@@ -8144,7 +8145,7 @@ pldm_sensor_info plat_pldm_sensor_vr_table[] = {
 			0, //uint8_t supported_thresholds;
 			0x00, //uint8_t threshold_and_hysteresis_volatility;
 			0, //real32_t state_transition_interval;
-			UPDATE_INTERVAL_1S, //real32_t update_interval;
+			UPDATE_INTERVAL_2S, //real32_t update_interval;
 			0x00000000, //uint32_t max_readable; //Need to check
 			0x00000000, //uint32_t min_readable;
 			0x04, //uint8_t range_field_format;
@@ -8171,10 +8172,6 @@ pldm_sensor_info plat_pldm_sensor_vr_table[] = {
 			.cache = 0,
 			.cache_status = PLDM_SENSOR_INITIALIZING,
 			.post_sensor_read_hook = post_max_sensor_read,
-			// .pre_sensor_read_hook = pre_vr_read,
-			// .pre_sensor_read_args = &vr_pre_read_args[VR_INDEX_E_2 * 2],
-			// .post_sensor_read_hook = post_vr_read,
-			// .post_sensor_read_args = &vr_pre_read_args[VR_INDEX_E_2 * 2],
 		},
 	},
 	{
@@ -8217,7 +8214,7 @@ pldm_sensor_info plat_pldm_sensor_vr_table[] = {
 			0, //uint8_t supported_thresholds;
 			0x00, //uint8_t threshold_and_hysteresis_volatility;
 			0, //real32_t state_transition_interval;
-			UPDATE_INTERVAL_1S, //real32_t update_interval;
+			UPDATE_INTERVAL_2S, //real32_t update_interval;
 			0x00000000, //uint32_t max_readable; //Need to check
 			0x00000000, //uint32_t min_readable;
 			0x04, //uint8_t range_field_format;
@@ -8286,7 +8283,7 @@ pldm_sensor_info plat_pldm_sensor_vr_table[] = {
 			0, //uint8_t supported_thresholds;
 			0x00, //uint8_t threshold_and_hysteresis_volatility;
 			0, //real32_t state_transition_interval;
-			UPDATE_INTERVAL_1S, //real32_t update_interval;
+			UPDATE_INTERVAL_2S, //real32_t update_interval;
 			0x00000000, //uint32_t max_readable; //Need to check
 			0x00000000, //uint32_t min_readable;
 			0x04, //uint8_t range_field_format;
@@ -8355,7 +8352,7 @@ pldm_sensor_info plat_pldm_sensor_vr_table[] = {
 			0, //uint8_t supported_thresholds;
 			0x00, //uint8_t threshold_and_hysteresis_volatility;
 			0, //real32_t state_transition_interval;
-			UPDATE_INTERVAL_1S, //real32_t update_interval;
+			UPDATE_INTERVAL_2S, //real32_t update_interval;
 			0x00000000, //uint32_t max_readable; //Need to check
 			0x00000000, //uint32_t min_readable;
 			0x04, //uint8_t range_field_format;
@@ -8424,7 +8421,7 @@ pldm_sensor_info plat_pldm_sensor_vr_table[] = {
 			0, //uint8_t supported_thresholds;
 			0x00, //uint8_t threshold_and_hysteresis_volatility;
 			0, //real32_t state_transition_interval;
-			UPDATE_INTERVAL_1S, //real32_t update_interval;
+			UPDATE_INTERVAL_2S, //real32_t update_interval;
 			0x00000000, //uint32_t max_readable; //Need to check
 			0x00000000, //uint32_t min_readable;
 			0x04, //uint8_t range_field_format;
@@ -8493,7 +8490,7 @@ pldm_sensor_info plat_pldm_sensor_vr_table[] = {
 			0, //uint8_t supported_thresholds;
 			0x00, //uint8_t threshold_and_hysteresis_volatility;
 			0, //real32_t state_transition_interval;
-			UPDATE_INTERVAL_1S, //real32_t update_interval;
+			UPDATE_INTERVAL_2S, //real32_t update_interval;
 			0x00000000, //uint32_t max_readable; //Need to check
 			0x00000000, //uint32_t min_readable;
 			0x04, //uint8_t range_field_format;
@@ -12721,6 +12718,11 @@ void set_plat_sensor_one_step_enable_flag(uint8_t value)
 	plat_sensor_one_step_power_enable_flag = value;
 }
 
+void set_max_sensor_polling_status_flag(bool value)
+{
+	max_sensor_polling_status_flag = value;
+}
+
 bool get_plat_sensor_polling_enable_flag()
 {
 	return plat_sensor_polling_enable_flag;
@@ -12744,6 +12746,11 @@ bool get_plat_sensor_vr_polling_enable_flag()
 uint8_t get_plat_sensor_one_step_enable_flag()
 {
 	return plat_sensor_one_step_power_enable_flag;
+}
+
+bool get_max_sensor_polling_status_flag()
+{
+	return max_sensor_polling_status_flag;
 }
 
 bool is_ubc_access(uint8_t sensor_num)

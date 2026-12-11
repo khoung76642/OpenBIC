@@ -560,14 +560,14 @@ void poll_cpld_registers()
 				new_fault_map ^ cpld_info_table[i].is_fault_bit_map;
 
 			if (is_status_changed) {
-				if (cpld_info_table[i].status_changed_cb) {
-					cpld_info_table[i].status_changed_cb(
-						&cpld_info_table[i], &data);
-				}
 				if (cpld_info_table[i].is_send_bmc) {
 					process_mtia_vr_power_fault_sel(&cpld_info_table[i],
 									&data);
 					set_led_flag(true);
+				}
+				if (cpld_info_table[i].status_changed_cb) {
+					cpld_info_table[i].status_changed_cb(
+						&cpld_info_table[i], &data);
 				}
 				if (cpld_info_table[i].cpld_offset == VR_SMBUS_ALERT_EVENT_LOG_REG) {
 					//get sensor pmbus alert status(if temperature bit-2 is 1)

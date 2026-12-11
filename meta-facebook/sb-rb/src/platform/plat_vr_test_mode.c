@@ -228,6 +228,67 @@ const uint8_t vr_mps_test_mode_table_size = ARRAY_SIZE(vr_mps_test_mode_table);
 const uint8_t vr_mps_normal_mode_table_size = ARRAY_SIZE(vr_mps_normal_mode_table);
 const uint8_t vr_vi_limit_rail_table_size = ARRAY_SIZE(vr_vi_limit_rail_table);
 
+bool renesas_blackbox_get_start_addr(uint8_t rail, uint16_t *addr)
+{
+	uint8_t buf[4];
+	uint32_t val;
+
+	if (!addr)
+		return false;
+
+	if (!dma_read_vr(rail, DMA_BLACKBOX_POINTER, buf, sizeof(buf))) {
+		return false;
+	}
+
+	val = ((uint32_t)buf[3] << 24) | ((uint32_t)buf[2] << 16) | ((uint32_t)buf[1] << 8) |
+	      buf[0];
+
+	*addr = val / 4;
+
+	return true;
+}
+
+bool dma_seq_read_vr(uint8_t rail, uint8_t *data, uint8_t len)
+{
+	uint8_t sensor_num = vr_rail_table[rail].sensor_id;
+
+	return get_raw_data_from_sensor_id(sensor_num, 0xC6, data, len);
+}
+
+bool renesas_blackbox_read(uint8_t rail, vr_blackbox_data_t *bb)
+{
+	uint16_t start_addr;
+
+	if (!bb)
+		return false;
+
+	if (!renesas_blackbox_get_start_addr(rail, &start_addr)) {
+		return false;
+	}
+
+	if (!update_vr_reg(rail, 0xC7, start_addr)) {
+		return false;
+	}
+
+	for (int i = 0; i < VR_BLACKBOX_WORDS; i++) {
+		uint8_t buf[4];
+
+		if (!dma_seq_read_vr(rail, buf, sizeof(buf))) {
+			return false;
+		}
+
+		bb->data[i] = ((uint32_t)buf[3] << 24) | ((uint32_t)buf[2] << 16) |
+			      ((uint32_t)buf[1] << 8) | buf[0];
+	}
+
+	return true;
+}
+
+bool plat_get_vr_blackbox(uint8_t rail, vr_blackbox_data_t *bb)
+{
+	return renesas_blackbox_read(rail, bb);
+}
+
 bool plat_get_vi_limit_value(uint8_t idx, uint16_t *val)
 {
 	if (val == NULL) {
@@ -240,8 +301,7 @@ bool plat_get_vi_limit_value(uint8_t idx, uint16_t *val)
 
 	uint8_t data[2];
 
-	if (!dma_read_vr(vr_vi_limit_rail_table[idx].index,
-			 vr_vi_limit_rail_table[idx].dma_reg,
+	if (!dma_read_vr(vr_vi_limit_rail_table[idx].index, vr_vi_limit_rail_table[idx].dma_reg,
 			 data, 2)) {
 		return false;
 	}

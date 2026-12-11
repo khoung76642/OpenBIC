@@ -341,6 +341,7 @@
 #define SENSOR_NUM_NUMBERS 0x8B
 #define TMP75_TEMP_OFFSET 0x00
 #define UPDATE_INTERVAL_1S 1
+#define UPDATE_INTERVAL_2S 2
 #define UPDATE_INTERVAL_5S 5
 #define UPDATE_INTERVAL_60S 60
 #define U200051_IO_ADDR (0x72 >> 1)
@@ -382,11 +383,13 @@ void set_plat_sensor_ubc_polling_enable_flag(bool value);
 void set_plat_sensor_temp_polling_enable_flag(bool value);
 void set_plat_sensor_vr_polling_enable_flag(bool value);
 void set_plat_sensor_one_step_enable_flag(uint8_t value);
+void set_max_sensor_polling_status_flag(bool value);
 bool get_plat_sensor_polling_enable_flag();
 bool get_plat_sensor_ubc_polling_enable_flag();
 bool get_plat_sensor_temp_polling_enable_flag();
 bool get_plat_sensor_vr_polling_enable_flag();
 uint8_t get_plat_sensor_one_step_enable_flag();
+bool get_max_sensor_polling_status_flag();
 bool is_ubc_access(uint8_t sensor_num);
 bool is_temp_access(uint8_t cfg_idx);
 bool is_vr_access(uint8_t sensor_num);

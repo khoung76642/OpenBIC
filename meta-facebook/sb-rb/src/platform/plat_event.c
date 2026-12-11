@@ -27,6 +27,8 @@
 #include "pldm_oem.h"
 #include "plat_led.h"
 #include "plat_i2c.h"
+#include "plat_vr_test_mode.h"
+#include "plat_class.h"
 
 LOG_MODULE_REGISTER(plat_event);
 
@@ -290,6 +292,19 @@ void process_mtia_vr_power_fault_sel(cpld_info *cpld_info, uint8_t *current_cpld
 					LOG_INF("Send event: 0x%x 0x%x 0x%x",
 						sel_msg[k].event_data_1, sel_msg[k].event_data_2,
 						sel_msg[k].event_data_3);
+				}
+			}
+			if (get_vr_module() == VR_MODULE_RNS &&
+			    (vr->rail_id == VR_RAIL_E_ASIC_P0V85_MEDHA0_VDD ||
+			     vr->rail_id == VR_RAIL_E_ASIC_P0V85_MEDHA1_VDD)) {
+				vr_blackbox_data_t vr_blackbox_data;
+				if (!plat_get_vr_blackbox(vr->rail_id, &vr_blackbox_data)) {
+					LOG_ERR("Get VR[0x%02x] BlackBox fail", vr->rail_id);
+				} else if (!plat_save_vr_blackbox(
+						   vr->rail_id,
+						   (const uint8_t *)&vr_blackbox_data)) {
+					LOG_ERR("Save VR[0x%02x] BlackBox to EEPROM fail",
+						vr->rail_id);
 				}
 			}
 		}

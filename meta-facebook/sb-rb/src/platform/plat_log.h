@@ -133,6 +133,9 @@ void error_log_event(uint16_t error_code, bool log_status);
 uint8_t plat_log_get_num(void);
 void plat_clear_log();
 void reset_error_log_event(uint8_t err_type);
+bool plat_save_vr_blackbox(uint8_t rail, const uint8_t *data);
+bool plat_get_last_vr_blackbox_address(uint8_t rail, uint32_t *address);
+bool plat_read_vr_blackbox_from_eeprom(uint32_t address, uint8_t *data);
 
 typedef struct __attribute__((packed)) _plat_err_log_mapping {
 	uint16_t index;

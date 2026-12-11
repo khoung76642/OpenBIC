@@ -34,6 +34,9 @@
 #define DMA_VOUT_MIN 0xE62B
 #define DMA_IOUT_MAX 0xE62C
 
+#define VR_BLACKBOX_WORDS 41
+#define DMA_BLACKBOX_POINTER 0x0051
+
 #define NO_USE 0xFF //VR_UVP_THRESHOLD_GAIN_NO_USE
 #define NO_ACTION 0 // ovp2 threshold no action
 #define LATCH_OFF 1 // ovp2 threshold latch off
@@ -75,6 +78,10 @@ typedef struct vr_vi_limit_sensor {
 	uint16_t dma_reg;
 } vr_vi_limit_sensor;
 
+typedef struct {
+	uint32_t data[VR_BLACKBOX_WORDS];
+} vr_blackbox_data_t;
+
 extern const vr_test_mode_setting_t vr_test_mode_table[];
 extern const vr_test_mode_setting_t vr_test_mode_table_default[];
 extern const uint8_t vr_test_mode_table_size;
@@ -98,4 +105,5 @@ bool use_offset_uvp_ovp(uint8_t rail);
 bool get_vr_fixed_uvp_ovp_enable(uint8_t rail);
 bool set_vr_fixed_uvp_ovp_enable(uint8_t rail, uint8_t enable);
 bool plat_get_vi_limit_value(uint8_t idx, uint16_t *val);
+bool plat_get_vr_blackbox(uint8_t rail, vr_blackbox_data_t *bb);
 #endif /* _PLAT_VR_TEST_MODE_H_ */
