@@ -44,6 +44,22 @@ LOG_MODULE_REGISTER(hal_i2c);
 #define NPCM4XX_I2CS_ADDR1_MASK 0x7F
 #define NPCM4XX_SMBnADDR_SAEN BIT(7)
 
+static void log_npcm4xx_i2c_timeout(uint8_t bus)
+{
+	uint32_t base = NPCM4XX_I2C_BASE + (bus * NPCM4XX_I2C_REG_LEN);
+	uint32_t dma_addr = sys_read8(base + 0x20) | ((uint32_t)sys_read8(base + 0x21) << 8) |
+			    ((uint32_t)sys_read8(base + 0x22) << 16) |
+			    ((uint32_t)sys_read8(base + 0x23) << 24);
+	uint16_t data_len = sys_read8(base + 0x24) | ((uint16_t)sys_read8(base + 0x25) << 8);
+	uint16_t data_cnt = ((uint16_t)sys_read8(base + 0x26) << 8) | sys_read8(base + 0x27);
+
+	LOG_ERR("I2C %u timeout regs: SMBnST=%02x SMBnCST=%02x SMBnCTL1=%02x SMBnCTL2=%02x SMBnCTL3=%02x",
+		bus, sys_read8(base + 0x02), sys_read8(base + 0x04), sys_read8(base + 0x06),
+		sys_read8(base + 0x0A), sys_read8(base + 0x0E));
+	LOG_ERR("I2C %u timeout DMA: DMA_CTRL=%02x DMA_ADDR=%08x DATA_LEN=%04x DATA_CNT=%04x",
+		bus, sys_read8(base + 0x0F), dma_addr, data_len, data_cnt);
+}
+
 #else /* defined(CONFIG_I2C_ASPEED) */
 #endif /* defined(CONFIG_I2C_ASPEED) */
 
@@ -174,6 +190,11 @@ int i2c_master_read(I2C_MSG *msg, uint8_t retry)
 		LOG_ERR("I2C %d master read retry reach max with ret %d", msg->bus, ret);
 
 exit:
+	if (ret == -ETIMEDOUT) {
+#if (CONFIG_I2C_NPCM4XX)
+		log_npcm4xx_i2c_timeout(msg->bus);
+#endif
+	}
 	SAFE_FREE(txbuf);
 	SAFE_FREE(rxbuf);
 
@@ -228,6 +249,11 @@ int i2c_master_write(I2C_MSG *msg, uint8_t retry)
 		LOG_ERR("I2C %d master write retry reach max with ret %d", msg->bus, ret);
 
 exit:
+	if (ret == -ETIMEDOUT) {
+#if (CONFIG_I2C_NPCM4XX)
+		log_npcm4xx_i2c_timeout(msg->bus);
+#endif
+	}
 	SAFE_FREE(txbuf);
 
 	status = k_mutex_unlock(&i2c_mutex[msg->bus]);
