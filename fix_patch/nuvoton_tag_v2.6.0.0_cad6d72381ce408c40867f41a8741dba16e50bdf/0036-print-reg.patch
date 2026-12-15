@@ -1,0 +1,54 @@
+From 755512be946618ae1369f5fd4664f70e2e1f0511 Mon Sep 17 00:00:00 2001
+From: lisa <Lisa-Chang@quantatw.com>
+Date: Fri, 11 Dec 2026 17:11:57 +0800
+Subject: [PATCH] print reg
+
+---
+ drivers/i2c/i2c_npcm4xx.c | 22 ++++++++++++++++++++--
+ 1 file changed, 20 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/i2c/i2c_npcm4xx.c b/drivers/i2c/i2c_npcm4xx.c
+index f290040e10..be5624be29 100755
+--- a/drivers/i2c/i2c_npcm4xx.c
++++ b/drivers/i2c/i2c_npcm4xx.c
+@@ -685,17 +685,35 @@ static void i2c_npcm4xx_slave_isr(const struct device *dev)
+ 	/* Timeout occurred                              */
+ 	/* --------------------------------------------- */
+ 	if (inst->TIMEOUT_ST & BIT(NPCM4XX_TIMEOUT_ST_T_OUTST1)) {
+-		LOG_ERR("slave: HW timeout");
++		LOG_ERR("%s slave: HW timeout", dev->name);
+ 		i2c_npcm4xx_slave_abort(dev);
+ 		data->slave_oper_state = I2C_NPCM4XX_OPER_STA_START;
+ 		inst->TIMEOUT_ST |= BIT(NPCM4XX_TIMEOUT_ST_T_OUTST1);
++		LOG_ERR("%s slave timeout regs: ST=%02x CST=%02x CTL1=%02x CTL2=%02x CTL3=%02x",
++			dev->name, inst->SMBnST, inst->SMBnCST, inst->SMBnCTL1, inst->SMBnCTL2,
++			inst->SMBnCTL3);
++		LOG_ERR("%s slave timeout DMA: CTRL=%02x ADDR=%08x LEN=%04x CNT=%04x",
++			dev->name, inst->DMA_CTRL,
++			(uint32_t)inst->DMA_ADDR1 | ((uint32_t)inst->DMA_ADDR2 << 8) |
++				((uint32_t)inst->DMA_ADDR3 << 16) | ((uint32_t)inst->DMA_ADDR4 << 24),
++			(uint16_t)inst->DATA_LEN1 | ((uint16_t)inst->DATA_LEN2 << 8),
++			(uint16_t)inst->DATA_CNT1 << 8 | inst->DATA_CNT2);
+ 		i2c_npcm4xx_reset_module(dev);
+ 	}
+ 	if (inst->TIMEOUT_ST & BIT(NPCM4XX_TIMEOUT_ST_T_OUTST2)) {
+-		LOG_ERR("slave: HW timeout");
++		LOG_ERR("%s slave: HW timeout", dev->name);
+ 		i2c_npcm4xx_slave_abort(dev);
+ 		data->slave_oper_state = I2C_NPCM4XX_OPER_STA_START;
+ 		inst->TIMEOUT_ST |= BIT(NPCM4XX_TIMEOUT_ST_T_OUTST2);
++		LOG_ERR("%s slave timeout regs: ST=%02x CST=%02x CTL1=%02x CTL2=%02x CTL3=%02x",
++			dev->name, inst->SMBnST, inst->SMBnCST, inst->SMBnCTL1, inst->SMBnCTL2,
++			inst->SMBnCTL3);
++		LOG_ERR("%s slave timeout DMA: CTRL=%02x ADDR=%08x LEN=%04x CNT=%04x",
++			dev->name, inst->DMA_CTRL,
++			(uint32_t)inst->DMA_ADDR1 | ((uint32_t)inst->DMA_ADDR2 << 8) |
++				((uint32_t)inst->DMA_ADDR3 << 16) | ((uint32_t)inst->DMA_ADDR4 << 24),
++			(uint16_t)inst->DATA_LEN1 | ((uint16_t)inst->DATA_LEN2 << 8),
++			(uint16_t)inst->DATA_CNT1 << 8 | inst->DATA_CNT2);
+ 		i2c_npcm4xx_reset_module(dev);
+ 	}
+ #endif
+-- 
+2.50.1
+

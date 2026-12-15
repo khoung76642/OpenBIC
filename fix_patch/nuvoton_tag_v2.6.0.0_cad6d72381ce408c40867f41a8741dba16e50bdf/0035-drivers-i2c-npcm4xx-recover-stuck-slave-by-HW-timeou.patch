@@ -1,0 +1,256 @@
+From 481154b6dfe09bf651c3f9f2f18e60b808b82e8d Mon Sep 17 00:00:00 2001
+From: Jim Liu <JJLIU0@nuvoton.com>
+Date: Fri, 11 Dec 2026 09:14:42 +0800
+Subject: [PATCH] drivers: i2c: npcm4xx: recover stuck slave by HW timeout
+
+If the remote master resets in the middle of a transaction, no STOP
+arrives: the slave stays active with BB set and the following master
+transfers keep failing.
+
+Enable the HW timeout (50 ms from START to STOP, 25 ms of SCL low)
+while a slave is registered and no master transfer is running. On a
+timeout, call the stop callback and reset the module.
+
+Include the slave state in the bus busy check, so a master transfer
+neither starts nor clears BB in the middle of a slave transaction.
+
+Signed-off-by: Jim Liu <JJLIU0@nuvoton.com>
+---
+ drivers/i2c/i2c_npcm4xx.c | 104 +++++++++++++++++++++++++++++++++-----
+ 1 file changed, 91 insertions(+), 13 deletions(-)
+
+diff --git a/drivers/i2c/i2c_npcm4xx.c b/drivers/i2c/i2c_npcm4xx.c
+index 1c8c379..b06fd96 100755
+--- a/drivers/i2c/i2c_npcm4xx.c
++++ b/drivers/i2c/i2c_npcm4xx.c
+@@ -35,7 +35,7 @@ LOG_MODULE_REGISTER(i2c_npcm4xx, LOG_LEVEL_ERR);
+ #define CONFIG_MASTER_HW_TIMEOUT_CLK_LOW_TIME 25
+ #define CONFIG_MASTER_HW_TIMEOUT_CLK_CYCLE_TIME 50
+ 
+-#define CONFIG_SLAVE_HW_TIMEOUT_EN 'N'
++#define CONFIG_SLAVE_HW_TIMEOUT_EN 'Y'
+ #define CONFIG_SLAVE_HW_TIMEOUT_CLK_LOW_TIME 25
+ #define CONFIG_SLAVE_HW_TIMEOUT_CLK_CYCLE_TIME 50
+ 
+@@ -195,13 +195,18 @@ void Set_Cumulative_ClockLow_Timeout(const struct device *dev, uint8_t interval_
+ 
+ 	div = data->source_clk / 1000 / 1000;
+ 	div = div - 1;
+-	if ((div < 0x03) || (div > 0x3F)) {
++	if (div < 0x03) {
+ 		return;
+ 	}
++	if (div > 0x3F) {
++		/* TO_CKDIV is 6 bits: the tick is shorter than 1 ms, scale the interval */
++		interval_ms = MIN(ceiling_fraction(interval_ms * (div + 1), 0x40), 0xFF);
++		div = 0x3F;
++	}
+ 	inst->SMBnCTL2 |= BIT(NPCM4XX_SMBnCTL2_ENABLE);
+ 	inst->TIMEOUT_EN = (div << NPCM4XX_TIMEOUT_EN_TO_CKDIV);
+ 	inst->TIMEOUT_ST |= BIT(NPCM4XX_TIMEOUT_ST_T_OUTST1_EN);
+-	inst->TIMEOUT_ST = BIT(NPCM4XX_TIMEOUT_ST_T_OUTST1);
++	inst->TIMEOUT_ST |= BIT(NPCM4XX_TIMEOUT_ST_T_OUTST1);
+ 	inst->TIMEOUT_CTL2 = interval_ms;
+ }
+ 
+@@ -213,16 +218,39 @@ void Set_Cumulative_ClockCycle_Timeout(const struct device *dev, uint8_t interva
+ 
+ 	div = data->source_clk / 1000 / 1000;
+ 	div = div - 1;
+-	if ((div < 0x03) || (div > 0x3F)) {
++	if (div < 0x03) {
+ 		return;
+ 	}
++	if (div > 0x3F) {
++		/* TO_CKDIV is 6 bits: the tick is shorter than 1 ms, scale the interval */
++		interval_ms = MIN(ceiling_fraction(interval_ms * (div + 1), 0x40), 0xFF);
++		div = 0x3F;
++	}
+ 	inst->SMBnCTL2 |= BIT(NPCM4XX_SMBnCTL2_ENABLE);
+ 	inst->TIMEOUT_EN = (div << NPCM4XX_TIMEOUT_EN_TO_CKDIV);
+ 	inst->TIMEOUT_ST |= BIT(NPCM4XX_TIMEOUT_ST_T_OUTST2_EN);
+-	inst->TIMEOUT_ST = BIT(NPCM4XX_TIMEOUT_ST_T_OUTST2);
++	inst->TIMEOUT_ST |= BIT(NPCM4XX_TIMEOUT_ST_T_OUTST2);
+ 	inst->TIMEOUT_CTL1 = interval_ms;
+ }
+ 
++/* The slave side uses the HW timeout whenever no master transfer is running */
++static void i2c_npcm4xx_slave_timeout(const struct device *dev, bool enable)
++{
++	struct i2c_reg *const inst = I2C_INSTANCE(dev);
++#if (CONFIG_SLAVE_HW_TIMEOUT_EN == 'Y')
++	struct i2c_npcm4xx_data *const data = I2C_DRV_DATA(dev);
++
++	if (enable && data->slave_oper_state != I2C_NPCM4XX_OPER_STA_IDLE) {
++		Set_Cumulative_ClockCycle_Timeout(dev, CONFIG_SLAVE_HW_TIMEOUT_CLK_CYCLE_TIME);
++		Set_Cumulative_ClockLow_Timeout(dev, CONFIG_SLAVE_HW_TIMEOUT_CLK_LOW_TIME);
++		inst->TIMEOUT_EN |= BIT(NPCM4XX_TIMEOUT_EN_TIMEOUT_EN);
++		return;
++	}
++#endif
++	/* never leave the timeout of a finished master transfer enabled */
++	inst->TIMEOUT_EN &= ~BIT(NPCM4XX_TIMEOUT_EN_TIMEOUT_EN);
++}
++
+ static void i2c_npcm4xx_reset_module(const struct device *dev)
+ {
+ 	struct i2c_reg *const inst = I2C_INSTANCE(dev);
+@@ -242,6 +270,13 @@ static void i2c_npcm4xx_reset_module(const struct device *dev)
+ 	inst->TIMEOUT_EN = timeout_en_tmp;
+ 
+ 	data->master_oper_state = I2C_NPCM4XX_OPER_STA_IDLE;
++
++	/* a transaction that was open is gone, DMA_EN survives the reset */
++	inst->DMA_CTRL = BIT(NPCM4XX_DMA_CTRL_DMA_INT_CLR);
++	if (data->slave_oper_state != I2C_NPCM4XX_OPER_STA_IDLE) {
++		data->slave_oper_state = I2C_NPCM4XX_OPER_STA_START;
++	}
++	i2c_npcm4xx_slave_timeout(dev, true);
+ }
+ 
+ static void i2c_npcm4xx_abort_data(const struct device *dev)
+@@ -622,6 +657,20 @@ static void i2c_npcm4xx_master_isr(const struct device *dev)
+ 	}
+ }
+ 
++#if (CONFIG_SLAVE_HW_TIMEOUT_EN == 'Y')
++/* Let the upper layer close a slave transaction that will get no STOP */
++static void i2c_npcm4xx_slave_abort(const struct device *dev)
++{
++	struct i2c_npcm4xx_data *const data = I2C_DRV_DATA(dev);
++	struct i2c_slave_config *cfg = data->slave_cfg[data->match_addr_no];
++
++	if (data->slave_oper_state != I2C_NPCM4XX_OPER_STA_START && cfg &&
++	    cfg->callbacks->stop) {
++		cfg->callbacks->stop(cfg);
++	}
++}
++#endif
++
+ static void i2c_npcm4xx_slave_isr(const struct device *dev)
+ {
+ 	struct i2c_reg *const inst = I2C_INSTANCE(dev);
+@@ -636,14 +685,16 @@ static void i2c_npcm4xx_slave_isr(const struct device *dev)
+ 	/* --------------------------------------------- */
+ 	if (inst->TIMEOUT_ST & BIT(NPCM4XX_TIMEOUT_ST_T_OUTST1)) {
+ 		LOG_ERR("slave: HW timeout");
++		i2c_npcm4xx_slave_abort(dev);
+ 		data->slave_oper_state = I2C_NPCM4XX_OPER_STA_START;
+-		inst->TIMEOUT_ST = BIT(NPCM4XX_TIMEOUT_ST_T_OUTST1);
++		inst->TIMEOUT_ST |= BIT(NPCM4XX_TIMEOUT_ST_T_OUTST1);
+ 		i2c_npcm4xx_reset_module(dev);
+ 	}
+ 	if (inst->TIMEOUT_ST & BIT(NPCM4XX_TIMEOUT_ST_T_OUTST2)) {
+ 		LOG_ERR("slave: HW timeout");
++		i2c_npcm4xx_slave_abort(dev);
+ 		data->slave_oper_state = I2C_NPCM4XX_OPER_STA_START;
+-		inst->TIMEOUT_ST = BIT(NPCM4XX_TIMEOUT_ST_T_OUTST2);
++		inst->TIMEOUT_ST |= BIT(NPCM4XX_TIMEOUT_ST_T_OUTST2);
+ 		i2c_npcm4xx_reset_module(dev);
+ 	}
+ #endif
+@@ -890,6 +941,7 @@ static int i2c_npcm4xx_slave_register(const struct device *dev,
+ 	data->slave_oper_state = I2C_NPCM4XX_OPER_STA_START;
+ 	/* set slave addr, cfg->address is 7 bit address */
+ 	i2c_set_slave_addr(dev, free_index, cfg->address);
++	i2c_npcm4xx_slave_timeout(dev, true);
+ 
+ exit:
+ 	i2c_npcm4xx_mutex_unlock(dev);
+@@ -933,6 +985,7 @@ static int i2c_npcm4xx_slave_unregister(const struct device *dev,
+ 	/* clear all interrupt status */
+ 	inst->SMBnST = 0xFF;
+ 
++	i2c_npcm4xx_slave_timeout(dev, false);
+ 	data->slave_oper_state = I2C_NPCM4XX_OPER_STA_IDLE;
+ 	data->slave_cfg[found_index] = 0;
+ 
+@@ -965,6 +1018,7 @@ static void i2c_npcm4xx_isr(const struct device *dev)
+ 		if (data->slave_oper_state == I2C_NPCM4XX_OPER_STA_IDLE) {
+ 			/* clear all interrupt status */
+ 			inst->SMBnST = 0xFF;
++			i2c_npcm4xx_slave_timeout(dev, false);
+ 		} else {
+ 			i2c_npcm4xx_slave_isr(dev);
+ 		}
+@@ -1136,8 +1190,9 @@ static int i2c_npcm4xx_transfer(const struct device *dev, struct i2c_msg *msgs,
+ 	struct i2c_reg *const inst = I2C_INSTANCE(dev);
+ 	const struct i2c_npcm4xx_config *const config = I2C_DRV_CONFIG(dev);
+ 	struct i2c_npcm4xx_data *const data = I2C_DRV_DATA(dev);
+-	int i, ret;
+-	bool bus_busy;
++	int i, ret, retry;
++	bool bus_busy ,slave_active;
++	unsigned int key;
+ 
+ 	if (i2c_npcm4xx_mutex_lock(dev, I2C_WAITING_TIME) != 0)
+ 		return -EBUSY;
+@@ -1147,8 +1202,13 @@ static int i2c_npcm4xx_transfer(const struct device *dev, struct i2c_msg *msgs,
+ 		return -ENODEV;
+ 	}
+ 
+-	for (i = 0; i < 3; i++) {
+-		bus_busy = inst->SMBnCST & BIT(NPCM4XX_SMBnCST_BB);
++	for (retry = 0; retry < 3; retry++) {
++
++		slave_active = (data->slave_oper_state == I2C_NPCM4XX_OPER_STA_READ) ||
++				    (data->slave_oper_state == I2C_NPCM4XX_OPER_STA_WRITE) ||
++				    (data->slave_oper_state == I2C_NPCM4XX_OPER_STA_QUICK);
++
++		bus_busy = (inst->SMBnCST & BIT(NPCM4XX_SMBnCST_BB)) || slave_active;
+ 		if (!bus_busy) {
+ 			/* save original slave addr setting and disable all the slave devices */
+ 			for (i = 0; i < I2C_SLAVE_NUM; i++) {
+@@ -1168,7 +1228,10 @@ static int i2c_npcm4xx_transfer(const struct device *dev, struct i2c_msg *msgs,
+ 				return ret;
+ 			}
+ 		} else {
+-			inst->SMBnCST |= BIT(NPCM4XX_SMBnCST_BB);
++			/* an open slave transaction ends by its STOP or the HW timeout */
++			if (!slave_active) {
++				inst->SMBnCST |= BIT(NPCM4XX_SMBnCST_BB);
++			}
+ 			i2c_npcm4xx_mutex_unlock(dev);
+ 			return -EAGAIN;
+ 		}
+@@ -1178,7 +1241,6 @@ static int i2c_npcm4xx_transfer(const struct device *dev, struct i2c_msg *msgs,
+ 	data->rx_cnt = 0;
+ 	data->tx_cnt = 0;
+ 	data->dev_addr = addr << 1;
+-	data->master_oper_state = I2C_NPCM4XX_OPER_STA_START;
+ 	data->err_code = 0;
+ 	if (i2c_npcm4xx_combine_msg(dev, msgs, num_msgs) < 0) {
+ 		/* restore slave addr setting */
+@@ -1209,6 +1271,12 @@ static int i2c_npcm4xx_transfer(const struct device *dev, struct i2c_msg *msgs,
+ 		}
+ 	}
+ 
++	/* the slave HW timeout must be off while the master ISR is in charge */
++	key = irq_lock();
++	i2c_npcm4xx_slave_timeout(dev, false);
++	data->master_oper_state = I2C_NPCM4XX_OPER_STA_START;
++	irq_unlock(key);
++
+ #if (CONFIG_MASTER_HW_TIMEOUT_EN == 'Y')
+ 	/* Set I2C HW timeout value */
+ 	Set_Cumulative_ClockCycle_Timeout(dev, CONFIG_MASTER_HW_TIMEOUT_CLK_CYCLE_TIME);
+@@ -1232,6 +1300,16 @@ static int i2c_npcm4xx_transfer(const struct device *dev, struct i2c_msg *msgs,
+ 		ret = i2c_npcm4xx_recover_bus(dev);
+ 	}
+ 
++	/* The HW timeout timed this transfer too: wait till its STOP is out
++	 * before the slave side uses it again.
++	 */
++	for (i = ABORT_TIMEOUT; i > 0; i--) {
++		if ((inst->SMBnCTL1 & BIT(NPCM4XX_SMBnCTL1_STOP)) == 0x00) {
++			break;
++		}
++	}
++	i2c_npcm4xx_slave_timeout(dev, true);
++
+ 	/* restore slave addr setting */
+ 	for (i = 0; i < I2C_SLAVE_NUM; i++) {
+ 		i2c_conf_slave(dev, i, data->value[i]);
+-- 
+2.34.1
+
