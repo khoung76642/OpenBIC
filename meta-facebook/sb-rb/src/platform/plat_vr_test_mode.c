@@ -585,8 +585,9 @@ void vr_test_mode_enable(bool onoff)
 			return;
 		}
 		for (uint8_t i = 0; i <= VR_RAIL_E_ASIC_P0V85_MEDHA1_VDD; i++) {
+			uint16_t no_action = NO_ACTION;
 			// set ovp2 action to no action(normal and test mode)
-			if (set_vr_mp29816a_reg(i, NO_ACTION, OVP_2_ACTION))
+			if (set_vr_mp29816a_reg(i, &no_action, OVP_2_ACTION))
 				LOG_ERR("set vr %d ovp2 action fail!", i);
 		}
 		for (uint8_t i = VR_RAIL_E_ASIC_P0V9_OWL_E_TRVDD; i < VR_RAIL_E_P3V3_OSFP_VOLT_V;
