@@ -1,0 +1,145 @@
+From 0602d44f39cc4cfc6545d3e47b49d801b9fb9fca Mon Sep 17 00:00:00 2001
+From: Jim Liu <JJLIU0@nuvoton.com>
+Date: Mon, 21 Dec 2026 17:30:29 +0800
+Subject: [PATCH] i2c: npcm4xx: fix HLDT setting and slave STOP handling order
+
+- Set HLDT per bus speed and source clock (datasheet Table 4-18-1).
+- Handle slave STOP before address match in slave ISR.
+- Align rx/tx DMA buffers to 4 bytes.
+
+Signed-off-by: Jim Liu <JJLIU0@nuvoton.com>
+---
+ drivers/i2c/i2c_npcm4xx.c | 87 +++++++++++++++++++++++----------------
+ 1 file changed, 52 insertions(+), 35 deletions(-)
+
+diff --git a/drivers/i2c/i2c_npcm4xx.c b/drivers/i2c/i2c_npcm4xx.c
+index 1c8c3792ed0..f2e1190b2b6 100755
+--- a/drivers/i2c/i2c_npcm4xx.c
++++ b/drivers/i2c/i2c_npcm4xx.c
+@@ -91,8 +91,8 @@ struct i2c_npcm4xx_data {
+ 	uint16_t rx_cnt;
+ 	uint16_t tx_cnt;
+ 	uint8_t dev_addr; /* device address (8 bits) */
+-	uint8_t rx_buf[CONFIG_I2C_MAX_TX_SIZE];
+-	uint8_t tx_buf[CONFIG_I2C_MAX_RX_SIZE];
++	uint8_t rx_buf[CONFIG_I2C_MAX_TX_SIZE] __aligned(4);
++	uint8_t tx_buf[CONFIG_I2C_MAX_RX_SIZE] __aligned(4);
+ 	uint8_t *rx_msg_buf;
+ 	int err_code;
+ 	struct i2c_slave_config *slave_cfg[I2C_SLAVE_NUM];
+@@ -304,11 +304,13 @@ static void i2c_npcm4xx_set_baudrate(const struct device *dev, uint32_t bus_freq
+ 		SET_FIELD(inst->SMBnCTL2, NPCM4XX_SMBnCTL2_SCLFRQ60_FIELD, reg_tmp & 0x7f);
+ 		SET_FIELD(inst->SMBnCTL3, NPCM4XX_SMBnCTL3_SCLFRQ87_FIELD, reg_tmp >> 7);
+ 
+-		/* Set HLDT (48MHz, HLDT = 17, Hold Time = 360ns) */
+-		if (data->source_clk >= 40000000) {
++		/* Set HLDT for standard mode (datasheet Table 4-18-1, 34 for 96MHz) */
++		if (data->source_clk > 50000000) {
++			inst->SMBnCTL4 = 34;
++		} else if (data->source_clk >= 40000000) {
+ 			inst->SMBnCTL4 = 17;
+-		} else if (data->source_clk >= 20000000) {
+-			inst->SMBnCTL4 = 9;
++		} else if (data->source_clk >= 12500000) {
++			inst->SMBnCTL4 = 15;
+ 		} else {
+ 			inst->SMBnCTL4 = 7;
+ 		}
+@@ -331,13 +333,28 @@ static void i2c_npcm4xx_set_baudrate(const struct device *dev, uint32_t bus_freq
+ 			inst->SMBnSCLLT = config->scllt;
+ 		}
+ 
+-		/* Set HLDT (48MHz, HLDT = 17, Hold Time = 360ns) */
+-		if (data->source_clk >= 40000000) {
+-			inst->SMBnCTL4 = 17;
+-		} else if (data->source_clk >= 20000000) {
+-			inst->SMBnCTL4 = 9;
++		if (bus_freq > 400000) {
++			/* Set HLDT for fast mode plus (datasheet Table 4-18-1, 24 for 96MHz) */
++			if (data->source_clk > 50000000) {
++				inst->SMBnCTL4 = 24;
++			} else if (data->source_clk >= 40000000) {
++				inst->SMBnCTL4 = 12;
++			} else if (data->source_clk >= 20000000) {
++				inst->SMBnCTL4 = 9;
++			} else {
++				inst->SMBnCTL4 = 7;
++			}
+ 		} else {
+-			inst->SMBnCTL4 = 7;
++			/* Set HLDT for fast mode (datasheet Table 4-18-1, 63 for 96MHz) */
++			if (data->source_clk > 50000000) {
++				inst->SMBnCTL4 = 63;
++			} else if (data->source_clk >= 40000000) {
++				inst->SMBnCTL4 = 32;
++			} else if (data->source_clk >= 20000000) {
++				inst->SMBnCTL4 = 12;
++			} else {
++				inst->SMBnCTL4 = 7;
++			}
+ 		}
+ 	}
+ }
+@@ -680,6 +697,29 @@ static void i2c_npcm4xx_slave_isr(const struct device *dev)
+ 		inst->DMA_CTRL = BIT(NPCM4XX_DMA_CTRL_DMA_INT_CLR);
+ 	}
+ 
++	/* --------------------------------------------- */
++	/* Slave STOP occurred                           */
++	/* --------------------------------------------- */
++	if (inst->SMBnST & BIT(NPCM4XX_SMBnST_SLVSTP)) {
++		const struct i2c_slave_callbacks *slave_cb =
++			data->slave_cfg[data->match_addr_no]->callbacks;
++
++		if (data->slave_oper_state == I2C_NPCM4XX_OPER_STA_READ) {
++			len = 0;
++			while (len < i2c_npcm4xx_get_dma_cnt(dev)) {
++				slave_cb->write_received(data->slave_cfg[data->match_addr_no],
++						data->rx_buf[len]);
++				len++;
++			}
++		}
++		if (data->slave_oper_state != I2C_NPCM4XX_OPER_STA_IDLE) {
++			slave_cb->stop(data->slave_cfg[data->match_addr_no]);
++		}
++		data->slave_oper_state = I2C_NPCM4XX_OPER_STA_START;
++		/* clear STOP flag */
++		inst->SMBnST = BIT(NPCM4XX_SMBnST_SLVSTP);
++	}
++
+ 	/* --------------------------------------------- */
+ 	/* Address match occurred                        */
+ 	/* --------------------------------------------- */
+@@ -783,29 +823,6 @@ static void i2c_npcm4xx_slave_isr(const struct device *dev)
+ 			inst->SMBnSDA = 0xFF;
+ 		}
+ 	}
+-
+-	/* --------------------------------------------- */
+-	/* Slave STOP occurred                           */
+-	/* --------------------------------------------- */
+-	if (inst->SMBnST & BIT(NPCM4XX_SMBnST_SLVSTP)) {
+-		const struct i2c_slave_callbacks *slave_cb =
+-			data->slave_cfg[data->match_addr_no]->callbacks;
+-
+-		if (data->slave_oper_state == I2C_NPCM4XX_OPER_STA_READ) {
+-			len = 0;
+-			while (len < i2c_npcm4xx_get_dma_cnt(dev)) {
+-				slave_cb->write_received(data->slave_cfg[data->match_addr_no],
+-						data->rx_buf[len]);
+-				len++;
+-			}
+-		}
+-		if (data->slave_oper_state != I2C_NPCM4XX_OPER_STA_IDLE) {
+-			slave_cb->stop(data->slave_cfg[data->match_addr_no]);
+-		}
+-		data->slave_oper_state = I2C_NPCM4XX_OPER_STA_START;
+-		/* clear STOP flag */
+-		inst->SMBnST = BIT(NPCM4XX_SMBnST_SLVSTP);
+-	}
+ }
+ 
+ static uint8_t i2c_ret_slave(const struct device *dev, int index)
+-- 
+2.34.1
+
