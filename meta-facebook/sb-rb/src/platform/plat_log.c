@@ -952,6 +952,7 @@ bool get_error_data(uint16_t error_code, uint8_t *data)
 			uint8_t rail_index = error_code & 0xFF;
 			uint8_t sensor_num = 0;
 			uint8_t reg_val = 0;
+			uint8_t status_byte = 0;
 
 			if (!get_vr_ot_warning_sensor_num_by_index(rail_index, &sensor_num)) {
 				LOG_ERR("Failed to map VR OT warning rail index: 0x%02x",
@@ -965,8 +966,15 @@ bool get_error_data(uint16_t error_code, uint8_t *data)
 				return false;
 			}
 
+			if (!get_raw_data_from_sensor_id(sensor_num, PMBUS_STATUS_BYTE,
+							 &status_byte, 1)) {
+				LOG_ERR("Failed to read status byte register for sensor: 0x%02x",
+					sensor_num);
+			}
+
 			data[0] = reg_val;
 			data[1] = sensor_num;
+			data[2] = status_byte;
 			return true;
 			break;
 		}

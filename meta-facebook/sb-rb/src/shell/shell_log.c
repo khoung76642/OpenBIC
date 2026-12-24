@@ -424,7 +424,9 @@ void cmd_log_dump(const struct shell *shell, size_t argc, char **argv)
 					get_vr_ot_warning_rail_name(log.error_data[1]);
 				shell_print(shell, "\t%s OT_WARNING", rail_name);
 				shell_print(shell, "read status(0x7D): 0x%02x", log.error_data[0]);
-				err_data_len = 1;
+				shell_print(shell, "read status(0x78): 0x%02x", log.error_data[2]);
+				log.error_data[1] = log.error_data[2];
+				err_data_len = 2;
 			} else if (cpld_offset == MFIO_FOR_RAINBOW) {
 				shell_print(shell, "\tASIC_REMOTE_TEMP_ERROR");
 				switch (bit_position) {
