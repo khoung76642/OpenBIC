@@ -63,10 +63,12 @@ uint8_t ioe_init_flag = 0;
 #define CPLD_OT_WARNING_BIT BIT(0)
 #define OT_WARNING_EVENT_DATA1_BASE 0x61
 #define QUICK_SENSOR_OT_WARNING_POLL_COUNT 34
+#define OT_WARNING_DOUBLE_CHECK_MAX_COUNT 4
 
 typedef struct {
 	uint8_t sensor_num;
 	uint8_t ot_warning;
+	uint8_t double_check_value_count;
 } ot_warning_status;
 
 const uint16_t vr_temp_monitor_sensors[] = {
@@ -115,6 +117,7 @@ static void init_ot_warning_table(void)
 
 		ot_warning_table[ot_warning_table_count].sensor_num = cfg->num;
 		ot_warning_table[ot_warning_table_count].ot_warning = 0;
+		ot_warning_table[ot_warning_table_count].double_check_value_count = 0;
 		ot_warning_table_count++;
 	}
 
@@ -132,8 +135,23 @@ static void update_ot_warning_status(void)
 		bool read_ok = get_raw_data_from_sensor_id(ot_warning_table[i].sensor_num,
 							   OT_WARNING_REG, &reg_val, 1);
 
-		if (read_ok)
-			ot_warning_table[i].ot_warning = (reg_val & OT_WARNING_BIT) ? 1 : 0;
+		if (read_ok) {
+			if (reg_val == 0xFF) {
+				if (ot_warning_table[i].double_check_value_count <
+				    OT_WARNING_DOUBLE_CHECK_MAX_COUNT) {
+					ot_warning_table[i].double_check_value_count++;
+				}
+
+				if (ot_warning_table[i].double_check_value_count >=
+				    OT_WARNING_DOUBLE_CHECK_MAX_COUNT) {
+					ot_warning_table[i].ot_warning =
+						(reg_val & OT_WARNING_BIT) ? 1 : 0;
+				}
+			} else {
+				ot_warning_table[i].double_check_value_count = 0;
+				ot_warning_table[i].ot_warning = (reg_val & OT_WARNING_BIT) ? 1 : 0;
+			}
+		}
 
 		if (!old_ot_warning && ot_warning_table[i].ot_warning) {
 			new_ot_warning_detected = true;
