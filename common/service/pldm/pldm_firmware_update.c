@@ -52,6 +52,8 @@ LOG_MODULE_DECLARE(pldm);
 #define UPDATE_REQUEST_DATA_MAX_RETRY_COUNT 3
 #endif
 
+#define HEX_CHARS_PER_BYTE 2
+
 #define GET_EEPROM_SLAVE_MASK(offset) (((offset) >> 16) & 0xF)
 #define GET_EERPOM_OFFSET(offset) ((offset) & 0xFFFF)
 
@@ -79,7 +81,7 @@ static uint16_t rcv_comp_cnt = 0;
 static uint16_t cur_update_comp_id = -1;
 static char cur_update_comp_str[100] = "unknown";
 
-static bool keep_update_flag = false;
+static volatile bool keep_update_flag = false;
 
 __weak void load_pldmupdate_comp_config(void)
 {
@@ -215,6 +217,32 @@ uint8_t pldm_pcie_switch_update(void *fw_update_param)
 	return pldm_fw_update(fw_update_param, pos);
 }
 
+/*
+ * VRs whose images are too large to buffer whole in RAM stream their PLDM
+ * data chunks incrementally instead of going through the hex_buff path
+ * below. Add new VRs here as more of them need this treatment.
+ *
+ * Sets *handled to true iff comp_version_str matched one of them, in which
+ * case the returned status is the final result for this pldm_vr_update()
+ * call (0 = ok/continue, 1 = failure) and the caller must return it as-is.
+ */
+static uint8_t pldm_vr_update_streaming(pldm_fw_update_param_t *p, bool *handled)
+{
+	*handled = false;
+
+#ifdef ENABLE_MP29526
+	/* MP29426 / MP29529 share the MP29526 register map and update flow */
+	if (!strncmp(p->comp_version_str, KEYWORD_VR_MP29526, ARRAY_SIZE(KEYWORD_VR_MP29526) - 1) ||
+	    !strncmp(p->comp_version_str, KEYWORD_VR_MP29426, ARRAY_SIZE(KEYWORD_VR_MP29426) - 1) ||
+	    !strncmp(p->comp_version_str, KEYWORD_VR_MP29529, ARRAY_SIZE(KEYWORD_VR_MP29529) - 1)) {
+		*handled = true;
+		return mp29526_pldm_update(p);
+	}
+#endif
+
+	return 0;
+}
+
 uint8_t pldm_vr_update(void *fw_update_param)
 {
 	CHECK_NULL_ARG_WITH_RETURN(fw_update_param, 1);
@@ -222,6 +250,11 @@ uint8_t pldm_vr_update(void *fw_update_param)
 	pldm_fw_update_param_t *p = (pldm_fw_update_param_t *)fw_update_param;
 
 	CHECK_NULL_ARG_WITH_RETURN(p->data, 1);
+
+	bool streaming_handled = false;
+	uint8_t streaming_ret = pldm_vr_update_streaming(p, &streaming_handled);
+	if (streaming_handled)
+		return streaming_ret;
 
 	uint8_t ret = 1;
 
@@ -742,25 +775,36 @@ static uint8_t report_tranfer(void *mctp_p, void *ext_params, uint8_t result_cod
 		}
 		break;
 	}
-	case STATE_APPLY: {
-		struct pldm_apply_complete_req apply_comp_req = { 0 };
-		apply_comp_req.applyResult = result_code;
-		apply_comp_req.compActivationMethodsModification = 0x0000;
-
-		read_len = pldm_fw_update_read(mctp_p, PLDM_FW_UPDATE_CMD_CODE_APPLY_COMPLETE,
-					       (uint8_t *)&apply_comp_req,
-					       sizeof(struct pldm_apply_complete_req), rbuf,
-					       ARRAY_SIZE(rbuf), ext_params);
-
-		if ((read_len != 1) || (rbuf[0] != PLDM_SUCCESS)) {
-			LOG_ERR("Send apply complete command wrong response length or received bad cc 0x%x",
-				rbuf[0]);
-			return 1;
-		}
-		break;
-	}
 	default:
 		break;
+	}
+
+	return 0;
+}
+
+/*
+ * ApplyComplete is sent outside report_tranfer() because the FD state has to
+ * be moved to READY XFER before the request goes out (see req_fw_update_handler).
+ */
+static uint8_t report_apply_complete(void *mctp_p, void *ext_params, uint8_t result_code)
+{
+	CHECK_NULL_ARG_WITH_RETURN(mctp_p, 1);
+	CHECK_NULL_ARG_WITH_RETURN(ext_params, 1);
+
+	uint8_t rbuf[10] = { 0 };
+	struct pldm_apply_complete_req apply_comp_req = { 0 };
+	apply_comp_req.applyResult = result_code;
+	apply_comp_req.compActivationMethodsModification = 0x0000;
+
+	uint16_t read_len = pldm_fw_update_read(mctp_p, PLDM_FW_UPDATE_CMD_CODE_APPLY_COMPLETE,
+						(uint8_t *)&apply_comp_req,
+						sizeof(struct pldm_apply_complete_req), rbuf,
+						ARRAY_SIZE(rbuf), ext_params);
+
+	if ((read_len != 1) || (rbuf[0] != PLDM_SUCCESS)) {
+		LOG_ERR("Send apply complete command wrong response length or received bad cc 0x%x",
+			rbuf[0]);
+		return 1;
 	}
 
 	return 0;
@@ -880,6 +924,12 @@ void req_fw_update_handler(void *mctp_p, void *ext_params, void *arg)
 					    sizeof(struct pldm_request_firmware_data_req), resp_buf,
 					    ARRAY_SIZE(resp_buf), ext_params);
 
+		if (keep_update_flag == false) {
+			LOG_ERR("Update was canceled while waiting for firmware data");
+			cur_aux_state = STATE_AUX_FAILED;
+			goto exit;
+		}
+
 		if (read_len == 0) {
 			LOG_ERR("Request data failed at(0x%x, 0x%x), received empty response data",
 				req.offset, req.length);
@@ -937,6 +987,12 @@ void req_fw_update_handler(void *mctp_p, void *ext_params, void *arg)
 			goto exit;
 		}
 
+		if (keep_update_flag == false) {
+			LOG_ERR("Update was canceled after firmware block write");
+			cur_aux_state = STATE_AUX_FAILED;
+			goto exit;
+		}
+
 		if (!update_param.next_len)
 			break;
 
@@ -983,14 +1039,24 @@ void req_fw_update_handler(void *mctp_p, void *ext_params, void *arg)
 	k_msleep(PLDM_UPDATE_DELAY_AFTER_POST_UPDATE);
 #endif
 
-	if (report_tranfer(mctp_p, ext_params, apply_result)) {
-		report_tranfer(mctp_p, ext_params, PLDM_FW_UPDATE_GENERIC_ERROR);
+	/*
+	 * The UA queries GetStatus right after acknowledging ApplyComplete and only
+	 * continues on READY XFER + IdleLearnComponentsReadXfer (aux state 3).
+	 * Move to that state before sending ApplyComplete, otherwise GetStatus can
+	 * be served while this thread is still waiting for the ApplyComplete
+	 * response and report APPLY.
+	 */
+	state_update(STATE_RDY_XFER);
+	cur_aux_state = (apply_result == PLDM_FW_UPDATE_APPLY_SUCCESS) ? STATE_AUX_NOT_IN_UPDATE :
+									 STATE_AUX_FAILED;
+
+	if (report_apply_complete(mctp_p, ext_params, apply_result)) {
+		report_apply_complete(mctp_p, ext_params, PLDM_FW_UPDATE_GENERIC_ERROR);
+		/* Stay in APPLY so a later ActivateFirmware is rejected, as before */
+		state_update(STATE_APPLY);
 		cur_aux_state = STATE_AUX_FAILED;
 		goto exit;
 	}
-	state_update(STATE_RDY_XFER);
-
-	cur_aux_state = STATE_AUX_SUCCESS;
 
 exit:
 #ifndef PLDM_UPDATE_POST_UPDATE_BEFORE_APPLY_COMPLETE
@@ -1032,6 +1098,12 @@ static uint8_t request_update(void *mctp_inst, uint8_t *buf, uint16_t len, uint8
 	if (current_state != STATE_IDLE) {
 		LOG_ERR("Firmware update failed because current state %d is not %d", current_state,
 			STATE_IDLE);
+		resp_p->completion_code = PLDM_FW_UPDATE_CC_ALREADY_IN_UPDATE_MODE;
+		goto exit;
+	}
+
+	if (fw_update_tid != NULL) {
+		LOG_ERR("Previous firmware update is still stopping");
 		resp_p->completion_code = PLDM_FW_UPDATE_CC_ALREADY_IN_UPDATE_MODE;
 		goto exit;
 	}
@@ -1101,7 +1173,10 @@ static uint8_t pass_component_table(void *mctp_inst, uint8_t *buf, uint16_t len,
 	uint8_t check_result = plat_pldm_pass_component_table_check(
 		req_p->comp_identifier, buf + sizeof(struct pldm_pass_component_table_req),
 		req_p->comp_ver_str_len);
-	if (check_result != PLDM_SUCCESS) {
+	switch (check_result) {
+	case PLDM_SUCCESS:
+		break;
+	default:
 		resp_p->completion_code = check_result;
 		goto exit;
 	}
@@ -1341,7 +1416,7 @@ static uint8_t get_status(void *mctp_inst, uint8_t *buf, uint16_t len, uint8_t i
 	}
 
 #ifndef PLDM_UPDATE_NOT_SHOW_GET_STATUS_LOG
-	LOG_INF("Get status");
+	LOG_INF("Get status: %d", current_state);
 #endif
 	resp_p->completion_code = PLDM_SUCCESS;
 	resp_p->cur_state = current_state;
@@ -1471,10 +1546,7 @@ static uint8_t get_firmware_parameter(void *mctp_inst, uint8_t *buf, uint16_t le
 	uint8_t error_code[] = PLDM_CREATE_ERR_STR_ARRAY(PLDM_COMMON_ERR_CODE);
 	uint8_t *ver_str_p = (uint8_t *)resp_p + sizeof(struct pldm_get_firmware_parameters_resp);
 
-	if (!pldm_get_bic_fw_version(ver_str_p, &resp_p->active_comp_image_set_ver_str_len)) {
-		resp_p->completion_code = PLDM_ERROR;
-		return PLDM_SUCCESS;
-	}
+	pldm_get_bic_fw_version(ver_str_p, &resp_p->active_comp_image_set_ver_str_len);
 
 	cnt_len += resp_p->active_comp_image_set_ver_str_len;
 	ver_str_p += resp_p->active_comp_image_set_ver_str_len;
@@ -1757,7 +1829,7 @@ uint8_t fill_descriptor_into_buf(struct pldm_descriptor_string *descriptor, uint
 	CHECK_NULL_ARG_WITH_RETURN(buf, PLDM_ERROR);
 	CHECK_NULL_ARG_WITH_RETURN(fill_length, PLDM_ERROR);
 
-	char data[3] = { 0 };
+	char data[HEX_CHARS_PER_BYTE + 1] = { 0 }; // +1 for NUL terminator
 	uint8_t val = 0;
 	uint8_t index = 0;
 	uint8_t data_ptr[sizeof(struct pldm_descriptor_tlv) +
@@ -1782,8 +1854,8 @@ uint8_t fill_descriptor_into_buf(struct pldm_descriptor_string *descriptor, uint
 		}
 
 		// Two characters are represented as a uint8_t
-		if (((strlen(descriptor->descriptor_data) / 2) != type_length) ||
-		    (strlen(descriptor->descriptor_data) % 2 != 0)) {
+		if (((strlen(descriptor->descriptor_data) / HEX_CHARS_PER_BYTE) != type_length) ||
+		    (strlen(descriptor->descriptor_data) % HEX_CHARS_PER_BYTE != 0)) {
 			LOG_ERR("Invalid descriptor data length, data length: 0x%x, type length: 0x%x",
 				strlen(descriptor->descriptor_data), type_length);
 			return PLDM_ERROR;
@@ -1792,7 +1864,8 @@ uint8_t fill_descriptor_into_buf(struct pldm_descriptor_string *descriptor, uint
 		descriptor_count -= type_length;
 
 		for (index = 0; index < type_length; ++index) {
-			strncpy(data, &descriptor->descriptor_data[index * 2], 2);
+			strncpy(data, &descriptor->descriptor_data[index * HEX_CHARS_PER_BYTE],
+				HEX_CHARS_PER_BYTE);
 			val = strtol(data, NULL, 16);
 			tlv_ptr->descriptor_data[index] = val;
 		}
